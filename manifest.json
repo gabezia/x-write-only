@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjm3zeQ1AOcQ6stlV0xHkKrDOP8N4NtC6/Hzg7OcgpErYHynOfybbpMG19kqbF5ARh2wz9dFNU2T2g8HX/iOLo6uci3Kege6T+aBKEVTrTqZsevmjZj3tXZqjw91KdBiPVqSy/v5Enc5oCr7CvEwHrWnW5+irKs6E7Exy1eA+hWTPE0pv3CZyp5Qgq/NNo5MqrLqe+5z5yA8UYoL0cPMiZboE29klP17+tCkc/30euoGHo/7NVaIT1xQfq8WaPEVpx2PNVq4CPUDYIvgORULa0L656AJBWU8fWtxI8jyq87yJRtkSQjYD7VaWkn+nbxj4+w27XntbJuYbaHtrVvZTawIDAQAB",
   "name": "Writer for X",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Makes x.com write-only for 30 days: a composer, your drafts and your own posts. No timeline.",
   "minimum_chrome_version": "111",
   "permissions": ["storage", "unlimitedStorage"],

@@ -326,7 +326,7 @@
     // Static markup only. Anything from X or from drafts goes in through textContent.
     shadow.innerHTML = `
       <div class="scene"><img alt=""></div>
-      <h1 class="title">Just write.</h1>
+      <h1 class="title"></h1>
       <div class="fallback" hidden>X’s post box didn’t load here. Its full-screen version may still work.<br><button class="solid">Open the post window</button></div>
       <button class="open" aria-label="Show sidebar" hidden><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/></svg></button>
       <nav class="side" aria-label="Writer">
@@ -463,6 +463,20 @@
         q('.day').textContent = `Day ${day} of ${WO_DAYS}`;
       },
     };
+    // Cycle the headline, but hold still while there is text in the post box.
+    const title = q('.title');
+    let line = 0;
+    title.textContent = WO_HEADLINES[0];
+    setInterval(() => {
+      if (view !== 'home' || document.hidden || WO_HEADLINES.length < 2 || readText().trim()) return;
+      title.classList.add('fade');
+      setTimeout(() => {
+        line = (line + 1) % WO_HEADLINES.length;
+        title.textContent = WO_HEADLINES[line];
+        title.classList.remove('fade');
+      }, 400);
+    }, WO_HEADLINE_SECONDS * 1000);
+
     api.backdrop();
     api.lists();
     api.view('wait');

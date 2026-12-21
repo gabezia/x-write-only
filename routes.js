@@ -1,6 +1,14 @@
 // Which x.com pages stay open while writing mode is on.
 // To allow a page (say, DMs), move its name from BLOCKED to NATIVE.
 const WO_DAYS = 30;
+// Lines above the post box, shown in this order. Add, remove or reword them freely.
+const WO_HEADLINES = [
+  'Just write.',
+  'What’s on your mind today?',
+  'Say it plainly.',
+  'What’s worth writing down?',
+];
+const WO_HEADLINE_SECONDS = 8;
 const WO_BLOCKED = new Set(['explore', 'search', 'notifications', 'messages', 'communities', 'lists', 'jobs', 'hashtag', 'topics', 'bookmarks', 'who_to_follow', 'connect_people']);
 const WO_BLOCKED_I = new Set(['bookmarks', 'grok', 'trending', 'lists', 'communities', 'timeline', 'status', 'chat', 'events', 'topics', 'spaces', 'broadcasts', 'connect_people', 'jf', 'web', 'user', 'premium_sign_up']);
 const WO_NATIVE = new Set(['settings', 'login', 'logout', 'signup', 'account', 'oauth', 'tos', 'privacy']);

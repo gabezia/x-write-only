@@ -23,7 +23,7 @@ Drafts, your list of posts and settings stay in Chrome's local storage. The exte
 
 ## Change what's blocked
 
-Edit the lists at the top of `routes.js`. To allow DMs, for example, move `messages` from `WO_BLOCKED` to `WO_NATIVE`. The number of days is there too.
+Edit the lists at the top of `routes.js`. To allow DMs, for example, move `messages` from `WO_BLOCKED` to `WO_NATIVE`. The number of days and the headlines above the post box are there too.
 
 ## Limits
 

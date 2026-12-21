@@ -9,7 +9,8 @@ const WO_PANEL_CSS = `
 /* The sidebar covers the left edge, so slide the painting over and give the composer room. */
 :host(:not(.custom)) .scene img { transform: translateX(calc(var(--wo-side) / 2)); }
 .title { position: fixed; z-index: 1; bottom: calc(100vh - var(--wo-top) + 22px); left: var(--wo-left); width: var(--wo-w); margin: 0;
-  text-align: center; font: 400 27px/1.25 "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif; text-wrap: balance; text-shadow: 0 1px 12px #000; }
+  text-align: center; font: 400 27px/1.25 "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif; text-wrap: balance; text-shadow: 0 1px 12px #000; transition: opacity .4s; }
+.title.fade { opacity: 0; }
 .fallback { position: fixed; z-index: 1; top: var(--wo-top); left: var(--wo-left); width: var(--wo-w); padding: 18px; border-radius: 14px; background: rgb(18 15 12 / .9); font-size: 14px; line-height: 1.5; }
 .fallback button { margin-top: 12px; }
 .side { position: fixed; z-index: 2; inset: 0 auto 0 0; width: 236px; display: flex; flex-direction: column; padding: 10px 8px; background: rgb(14 12 10 / .84); border-right: 1px solid rgb(236 228 214 / .08); font-size: 13px; }
