@@ -9,7 +9,7 @@
   // Hide the page before the first paint; undone below if writing mode is off.
   root.classList.add('wo-on', 'wo-wait');
 
-  let s = { on: true, startedAt: 0, handle: '', drafts: [], posts: [], backdrop: '', collapsed: false };
+  let s = { on: true, startedAt: 0, handle: '', drafts: [], posts: [], replies: [], postsV: 0, backdrop: '', collapsed: false };
   let view = 'wait';
   let composer = null;
   let activeDraft = null;
@@ -23,6 +23,8 @@
 
   store.get(Object.keys(s)).then((saved) => {
     s = { ...s, ...saved };
+    // Lists saved before 1.2.2 mixed in replies. Start clean; My profile refills it.
+    if (s.postsV !== 2) save({ posts: [], postsV: 2 });
     if (!s.startedAt) save({ on: true, startedAt: Date.now() });
     if (!s.on || Date.now() >= endsAt()) {
       root.classList.remove('wo-on', 'wo-wait');
@@ -69,7 +71,7 @@
 
     const link = $('a[data-testid="AppTabBar_Profile_Link"]');
     const handle = link && link.getAttribute('href').split('/')[1];
-    if (handle && handle !== s.handle) { save({ handle, posts: [] }); ui.lists(); }
+    if (handle && handle !== s.handle) { save({ handle, posts: [], replies: [] }); ui.lists(); }
 
     const route = woRoute(location.pathname, s.handle);
     if (route === 'block') return leave();
@@ -272,7 +274,9 @@
             await save({ drafts: s.drafts.filter((d) => d.id !== draftId) });
           }
         }
-        if (id) await addPosts([{ id, text: text.trim() }]);
+        // X's pop-up window is also used for replies, so only trust the main post box.
+        // Posts made in the window are listed on the next visit to My profile.
+        if (id && !dialog) await addPosts([{ id, text: text.trim() }]);
         if (id || (cleared && i - cleared > 20)) break;
       }
     } finally {
@@ -295,26 +299,51 @@
 
   const plain = (node) => [...node.childNodes].map((n) => n.nodeType === 3 ? n.data : n.nodeName === 'IMG' ? n.alt : plain(n)).join('');
 
+  // X joins a reply to the post above it with a thin vertical line through the avatars.
+  function threadLine(art, where) {
+    const avatar = art && $('[data-testid="Tweet-User-Avatar"], [data-testid^="UserAvatar-Container"]', art);
+    const a = avatar && avatar.getBoundingClientRect();
+    if (!a || !a.width) return false;
+    const middle = a.left + a.width / 2;
+    return [...art.querySelectorAll('div')].some((n) => {
+      const r = n.getBoundingClientRect();
+      if (r.width < 1 || r.width > 3 || r.height < 3 || Math.abs(r.left + r.width / 2 - middle) > 3) return false;
+      return where === 'above' ? r.bottom <= a.top + 4 : r.top >= a.bottom - 4;
+    });
+  }
+
   function readPosts() {
     const found = [];
+    const replies = [];
+    // Only the main tab: "Replies" and single-post pages are full of replies.
+    const listing = location.pathname.split('/').filter(Boolean).length === 1;
+    let previous = null;
     for (const art of document.querySelectorAll('article[data-testid="tweet"]')) {
       const author = $('[data-testid="User-Name"] a[href]', art);
       const mine = !!author && author.getAttribute('href').toLowerCase() === `/${s.handle.toLowerCase()}`;
       if (art.hasAttribute('data-wo-mine') !== mine) art.toggleAttribute('data-wo-mine', mine);
-      if (!mine) continue;
+      const above = previous;
+      previous = art;
+      if (!mine || !listing) continue;
       const time = $('a[href*="/status/"] time', art);
       const id = time && (time.closest('a').getAttribute('href').match(/status\/(\d+)/) || [])[1];
       const body = $('[data-testid="tweetText"]', art);
-      if (id) found.push({ id, text: body ? plain(body).trim() : '' });
+      if (!id) continue;
+      if (threadLine(art, 'above') || threadLine(above, 'below')) replies.push(id);
+      else found.push({ id, text: body ? plain(body).trim() : '' });
     }
-    addPosts(found);
+    addPosts(found, replies);
   }
 
-  async function addPosts(found) {
-    const known = new Map(s.posts.map((p) => [p.id, p.text]));
-    const fresh = found.filter((p) => !known.has(p.id));
-    if (!fresh.length) return;
-    const posts = [...s.posts, ...fresh].sort((a, b) => (BigInt(b.id) > BigInt(a.id) ? 1 : -1)).slice(0, 300);
+  async function addPosts(found, replies = []) {
+    // Remember replies, because the line can't be seen once the post above scrolls away.
+    const skip = new Set([...s.replies, ...replies]);
+    if (skip.size > s.replies.length) save({ replies: [...skip].slice(-1000) });
+    const known = new Set(s.posts.map((p) => p.id));
+    const fresh = found.filter((p) => !known.has(p.id) && !skip.has(p.id));
+    const kept = s.posts.filter((p) => !skip.has(p.id));
+    if (!fresh.length && kept.length === s.posts.length) return;
+    const posts = [...kept, ...fresh].sort((a, b) => (BigInt(b.id) > BigInt(a.id) ? 1 : -1)).slice(0, 300);
     await save({ posts });
     ui.lists();
   }
