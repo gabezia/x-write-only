@@ -329,6 +329,7 @@
     // Only the main tab: "Replies" and single-post pages are full of replies.
     const listing = location.pathname.split('/').filter(Boolean).length === 1;
     let previous = null;
+    const order = []; // your posts, top to bottom
     for (const art of document.querySelectorAll('article[data-testid="tweet"]')) {
       const author = $('[data-testid="User-Name"] a[href]', art);
       const mine = !!author && author.getAttribute('href').toLowerCase() === `/${s.handle.toLowerCase()}`;
@@ -341,9 +342,29 @@
       const body = $('[data-testid="tweetText"]', art);
       if (!id) continue;
       if (threadLine(art, 'above') || threadLine(above, 'below')) replies.push(id);
-      else found.push({ id, text: body ? plain(body).trim() : '' });
+      else { found.push({ id, text: body ? plain(body).trim() : '' }); order.push(id); }
     }
     addPosts(found, replies);
+    if (listing) dropMissing(order);
+  }
+
+  // Posts deleted elsewhere: listed in the sidebar, but absent from where they should be
+  // on your profile. If this is ever wrong, scrolling past the post lists it again.
+  function dropMissing(order) {
+    const ids = order.map(BigInt);
+    if (ids.length > 1 && ids[0] < ids[1]) ids.shift(); // pinned post
+    if (ids.length < 2 || ids.some((id, i) => i && id >= ids[i - 1])) return;
+    const shown = new Set(order);
+    const recent = BigInt(Date.now() - 1288834974657 - 120000) << 22n; // post ids contain their time
+    const gone = (p) => {
+      const id = BigInt(p.id);
+      if (shown.has(p.id) || id < ids[ids.length - 1]) return false;
+      return id < ids[0] || (window.scrollY < 50 && id < recent);
+    };
+    const posts = s.posts.filter((p) => !gone(p));
+    if (posts.length === s.posts.length) return;
+    save({ posts });
+    ui.lists();
   }
 
   async function addPosts(found, replies = []) {
@@ -472,6 +493,7 @@
     const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; n.textContent = text; return n; };
     const find = q('.find');
     let noteTimer;
+    const { version } = chrome.runtime.getManifest();
     let missing = null; // a listed post that X could not show
 
     // Keep X's keyboard shortcuts (n, j, /…) from firing while typing in the search box.
@@ -583,7 +605,7 @@
         q('.drafts').replaceChildren(...(drafts.length ? drafts : [el('div', 'empty', want ? 'No matching drafts' : 'No drafts yet')]));
         q('.posts').replaceChildren(...(posts.length ? posts : [el('div', 'empty', want ? 'No matching posts' : 'Open My profile and scroll. Your posts will be listed here.')]));
         const day = Math.min(WO_DAYS, Math.floor((Date.now() - s.startedAt) / 864e5) + 1);
-        q('.day').textContent = `Day ${day} of ${WO_DAYS}`;
+        q('.day').textContent = `Day ${day} of ${WO_DAYS} · v${version}`;
       },
     };
     // Cycle the headline, but hold still while there is text in the post box.
