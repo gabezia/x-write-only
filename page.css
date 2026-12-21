@@ -1,0 +1,82 @@
+/* Styles applied to X's own page. Everything is scoped to html.wo-on. */
+html.wo-on {
+  --wo-side: 236px;
+  --wo-top: 42vh;
+  --wo-cx: 0.5;
+  --wo-w: min(600px, calc(100vw - var(--wo-side) - 48px));
+  --wo-left: calc(var(--wo-side) + (100vw - var(--wo-side) - var(--wo-w)) * var(--wo-cx));
+  background: #0c0a08 !important;
+}
+html.wo-on.wo-collapsed { --wo-side: 0px; }
+@media (max-width: 1080px) {
+  html.wo-on { --wo-top: 62vh; }
+  html.wo-home [data-wo-composer] [data-testid="tweetTextarea_0"] { max-height: 16vh !important; }
+  html.wo-home [data-wo-composer] [data-testid="attachments"] { max-height: 12vh !important; }
+}
+
+html.wo-on [data-testid="DMDrawer"],
+html.wo-on [data-testid="GrokDrawer"],
+html.wo-on [data-testid^="chat-drawer"] { display: none !important; }
+
+/* Hide X, but keep it running underneath: its composer still does the posting. */
+html.wo-home, html.wo-home body { overflow: hidden !important; }
+html.wo-home #react-root, html.wo-profile #react-root, html.wo-wait #react-root { visibility: hidden !important; }
+html.wo-on #layers { visibility: visible; }
+
+/* Composer */
+html.wo-home [data-wo-flat] {
+  transform: none !important; filter: none !important; backdrop-filter: none !important;
+  will-change: auto !important; contain: none !important; perspective: none !important;
+}
+html.wo-home [data-wo-composer] {
+  visibility: visible !important;
+  position: fixed !important;
+  z-index: 1;
+  top: var(--wo-top) !important;
+  left: var(--wo-left) !important;
+  width: var(--wo-w) !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 14px 18px 12px !important;
+  box-sizing: border-box !important;
+  border: 1px solid rgb(236 228 214 / 0.14) !important;
+  border-radius: 14px !important;
+  background: rgb(18 15 12 / 0.82) !important;
+  backdrop-filter: blur(14px);
+  box-shadow: 0 18px 50px rgb(0 0 0 / 0.45);
+}
+/* X paints its own solid black behind the toolbar. Leave attached media alone. */
+html.wo-home [data-wo-composer] div:not([role]):not([data-testid="attachments"] *) { background-color: transparent !important; }
+html.wo-home [data-wo-composer] :is(button, [role="button"]):not([data-testid="tweetButtonInline"], #wo-save, [data-testid="attachments"] *),
+html.wo-home [data-wo-composer] :is(button, [role="button"]):not([data-testid="tweetButtonInline"], #wo-save, [data-testid="attachments"] *) * { color: #cfc5b4 !important; }
+html.wo-home [data-wo-avatar] { display: none !important; }
+html.wo-home [data-wo-composer] [data-testid="tweetTextarea_0"],
+html.wo-home [data-wo-composer] [data-testid="toolBar"] svg { color: #ece4d6 !important; }
+html.wo-home [data-wo-composer] [data-testid="toolBar"] svg { fill: currentColor; }
+html.wo-home [data-wo-composer] [data-testid="tweetTextarea_0"] {
+  min-height: 72px; max-height: 32vh; overflow-y: auto; caret-color: #d9a441;
+}
+html.wo-home [data-wo-composer] .public-DraftEditorPlaceholder-inner { font-size: 0 !important; }
+html.wo-home [data-wo-composer] .public-DraftEditorPlaceholder-inner::after {
+  content: "Write a post…"; font-size: 17px; color: #a99f8f;
+}
+html.wo-home [data-wo-composer] [data-testid="attachments"] { max-height: 26vh; overflow-y: auto; }
+html.wo-home [data-wo-composer] [data-testid="tweetButtonInline"] { background: #e9dfca !important; border-color: transparent !important; }
+html.wo-home [data-wo-composer] [data-testid="tweetButtonInline"] * { color: #17120d !important; }
+html.wo-home [data-wo-composer] [data-testid="tweetButtonInline"]:is(:disabled, [aria-disabled="true"]) { background: #3b342c !important; opacity: 1 !important; }
+html.wo-home [data-wo-composer] [data-testid="tweetButtonInline"]:is(:disabled, [aria-disabled="true"]) * { color: #b8ad9c !important; }
+
+#wo-save {
+  flex: none; align-self: center; margin: 0 4px 0 8px; padding: 0 12px; height: 32px;
+  border: 0; border-radius: 16px; background: transparent; color: #cfc5b4;
+  font: 500 13px/32px system-ui, sans-serif; cursor: pointer; white-space: nowrap;
+}
+#wo-save:hover:not(:disabled) { background: rgb(236 228 214 / 0.1); color: #fff; }
+#wo-save:focus-visible { outline: 2px solid #d9a441; }
+#wo-save:disabled { opacity: 0.65; cursor: default; }
+html:not(.wo-home) #wo-save { display: none; }
+
+/* Your profile and your own posts */
+html.wo-profile [data-testid="primaryColumn"] { position: relative; left: var(--wo-shift, 0px); visibility: visible !important; background: rgb(12 10 8 / 0.9); }
+html.wo-profile article[data-testid="tweet"]:not([data-wo-mine]),
+html.wo-profile [data-testid="UserCell"] { display: none !important; }

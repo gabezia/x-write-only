@@ -1,0 +1,472 @@
+(() => {
+  const root = document.documentElement;
+  const $ = (sel, from = document) => from.querySelector(sel);
+  const EDITOR = '[data-testid="tweetTextarea_0"]';
+  const POST = '[data-testid="tweetButtonInline"]';
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const store = chrome.storage.local;
+
+  // Hide the page before the first paint; undone below if writing mode is off.
+  root.classList.add('wo-on', 'wo-wait');
+
+  let s = { on: true, startedAt: 0, handle: '', drafts: [], posts: [], backdrop: '', collapsed: false };
+  let view = 'wait';
+  let composer = null;
+  let activeDraft = null;
+  let homeSince = 0;
+  let blockedAt = 0;
+  let ui;
+
+  const save = (patch) => { Object.assign(s, patch); return store.set(patch); };
+  const endsAt = () => s.startedAt + WO_DAYS * 864e5;
+  const dayLabel = (t) => new Date(t).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
+
+  store.get(Object.keys(s)).then((saved) => {
+    s = { ...s, ...saved };
+    if (!s.startedAt) save({ on: true, startedAt: Date.now() });
+    if (!s.on || Date.now() >= endsAt()) {
+      root.classList.remove('wo-on', 'wo-wait');
+      return;
+    }
+    if (document.body) start();
+    else new MutationObserver((_, o) => { if (document.body) { o.disconnect(); start(); } }).observe(root, { childList: true });
+  });
+
+  chrome.storage.onChanged.addListener((c) => {
+    // Turned on or off from the toolbar popup.
+    if ((c.on && c.on.newValue !== s.on) || (c.startedAt && c.startedAt.newValue !== s.startedAt)) return location.reload();
+    // Another X tab changed the lists.
+    let changed = false;
+    for (const k of ['drafts', 'posts', 'backdrop']) {
+      if (c[k] && JSON.stringify(c[k].newValue) !== JSON.stringify(s[k])) { s[k] = c[k].newValue; changed = true; }
+    }
+    if (changed && ui) { ui.lists(); ui.backdrop(); }
+  });
+
+  function start() {
+    ui = buildPanel();
+    let queued = false;
+    new MutationObserver(() => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; tick(); });
+    }).observe(document.body, { childList: true, subtree: true });
+    setInterval(tick, 500); // catches URL changes that don't touch the DOM
+    document.addEventListener('click', onSubmit, true);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) onSubmit(e); }, true);
+    // The hidden timeline must not play video.
+    document.addEventListener('play', (e) => {
+      if (view === 'home' && !(composer && composer.contains(e.target)) && !e.target.closest('#layers')) e.target.pause();
+    }, true);
+    const note = sessionStorage.getItem('wo-note');
+    if (note) { sessionStorage.removeItem('wo-note'); ui.note(note); }
+    tick();
+  }
+
+  function tick() {
+    if (Date.now() >= endsAt()) return location.reload();
+    if (!ui.host.isConnected) document.body.prepend(ui.host);
+
+    const link = $('a[data-testid="AppTabBar_Profile_Link"]');
+    const handle = link && link.getAttribute('href').split('/')[1];
+    if (handle && handle !== s.handle) { save({ handle, posts: [] }); ui.lists(); }
+
+    const route = woRoute(location.pathname, s.handle);
+    if (route === 'block') return leave();
+    blockedAt = 0;
+    if (route !== view) setView(route);
+    if (view === 'home') tagComposer();
+    if (view === 'profile' || view === 'status') { clearSidebar(); readPosts(); }
+    const title = document.title.replace(/^\(\d+\+?\) /, ''); // unread count
+    if (title !== document.title) document.title = title;
+  }
+
+  function setView(v) {
+    view = v;
+    homeSince = Date.now();
+    root.classList.toggle('wo-home', v === 'home');
+    root.classList.toggle('wo-profile', v === 'profile' || v === 'status');
+    root.classList.toggle('wo-wait', v === 'wait');
+    ui.view(v);
+  }
+
+  function leave() {
+    const note = `That page is closed until ${dayLabel(endsAt())}.`;
+    if (!blockedAt) {
+      blockedAt = Date.now();
+      const home = $('a[data-testid="AppTabBar_Home_Link"]');
+      if (home) { ui.note(note); return home.click(); }
+    } else if (Date.now() - blockedAt < 1000) return;
+    sessionStorage.setItem('wo-note', note);
+    location.replace('/home');
+  }
+
+  function goTo(testid, path) {
+    const link = $(`a[data-testid="${testid}"]`);
+    if (link) link.click(); else location.assign(path);
+  }
+
+  // ---- composer ----
+
+  function tagComposer() {
+    if (!composer || !composer.isConnected || !$(EDITOR, composer)) {
+      composer = null;
+      const column = $('[data-testid="primaryColumn"]');
+      const editor = column && $(EDITOR, column);
+      let box = editor;
+      while (box && box !== column && !($(POST, box) && $('[data-testid="toolBar"]', box))) box = box.parentElement;
+      if (!box || box === column) {
+        ui.fallback(Date.now() - homeSince > 10000);
+        return;
+      }
+      document.querySelectorAll('[data-wo-composer]').forEach((n) => n.removeAttribute('data-wo-composer'));
+      box.setAttribute('data-wo-composer', '');
+      composer = box;
+      ui.fallback(false);
+
+      // If the avatar sits inside the box, hide the column it is in.
+      let avatar = $('[data-testid^="UserAvatar-Container"]', box);
+      while (avatar && avatar.parentElement !== box && !avatar.parentElement.contains(editor)) avatar = avatar.parentElement;
+      if (avatar) avatar.setAttribute('data-wo-avatar', '');
+
+      // position: fixed only works if no ancestor is transformed.
+      for (let n = box.parentElement; n && n !== document.body; n = n.parentElement) {
+        const c = getComputedStyle(n);
+        if (c.transform !== 'none' || c.filter !== 'none' || c.willChange !== 'auto' || c.contain !== 'none' || c.perspective !== 'none') n.setAttribute('data-wo-flat', '');
+      }
+      editor.focus({ preventScroll: true });
+    }
+
+    let btn = $('#wo-save', composer);
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.id = 'wo-save';
+      btn.type = 'button';
+      btn.textContent = 'Save draft';
+      btn.addEventListener('click', (e) => { e.stopPropagation(); saveDraft(); });
+      const post = $(POST, composer);
+      post.parentElement.insertBefore(btn, post);
+      if (getComputedStyle(post.parentElement).flexDirection === 'column') post.parentElement.style.flexDirection = 'row';
+    }
+    const empty = !readText().trim();
+    if (btn.disabled !== empty) btn.disabled = empty;
+  }
+
+  function readText(box = composer) {
+    const editor = box && $(EDITOR, box);
+    if (!editor) return '';
+    const blocks = editor.querySelectorAll('[data-block="true"]');
+    return (blocks.length ? [...blocks].map((b) => b.textContent).join('\n') : editor.innerText).replace(/\u200b/g, '');
+  }
+
+  // X's editor keeps its own state, so text has to go in the way a paste would.
+  async function setText(text) {
+    const editor = composer && $(EDITOR, composer);
+    if (!editor) return false;
+    const target = editor.isContentEditable ? editor : $('[contenteditable="true"]', editor) || editor;
+    target.focus({ preventScroll: true });
+    await sleep(30);
+    if (readText()) {
+      document.execCommand('selectAll');
+      await sleep(60);
+      // A synthetic Backspace goes through the editor's own handler. Deleting with
+      // execCommand would change the DOM behind React's back and crash the page.
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', keyCode: 8, which: 8, bubbles: true, cancelable: true }));
+      await sleep(80);
+      if (readText()) return false;
+    }
+    if (text) {
+      const data = new DataTransfer();
+      data.setData('text/plain', text);
+      target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      await sleep(120);
+    }
+    return readText().trim() === text.trim();
+  }
+
+  // Returns false only if there was text and it could not be stored.
+  async function keepText() {
+    const text = readText();
+    if (!text.trim()) return true;
+    const old = s.drafts.find((d) => d.id === activeDraft);
+    const draft = { id: old ? old.id : crypto.randomUUID(), text, at: Date.now() };
+    try {
+      await save({ drafts: [draft, ...s.drafts.filter((d) => d.id !== draft.id)] });
+      return true;
+    } catch {
+      ui.note("Couldn't save the draft. Copy your text, then reload the page.");
+      return false;
+    }
+  }
+
+  async function saveDraft() {
+    const media = $('[data-testid="attachments"]', composer);
+    if (!(await keepText())) return;
+    activeDraft = null;
+    // With media attached the composer stays as it is: only text can be saved.
+    const hasMedia = media && media.childElementCount;
+    if (!hasMedia) await setText('');
+    ui.lists();
+    ui.note(hasMedia ? 'Text saved. Images and video are not kept in drafts.' : 'Draft saved.');
+  }
+
+  async function openDraft(id) {
+    if (view !== 'home' && !(await goHome())) return;
+    if (id === activeDraft || !(await keepText())) return;
+    const draft = s.drafts.find((d) => d.id === id);
+    activeDraft = null;
+    if (await setText(draft.text)) activeDraft = id;
+    else ui.note("X's editor didn't take the whole draft. It is still saved.");
+    ui.lists();
+  }
+
+  async function newPost() {
+    if (view !== 'home') return goHome();
+    if (!(await keepText())) return;
+    activeDraft = null;
+    await setText('');
+    ui.lists();
+  }
+
+  async function goHome() {
+    goTo('AppTabBar_Home_Link', '/home');
+    for (let i = 0; i < 50; i++) {
+      await sleep(100);
+      if (view === 'home' && composer && composer.isConnected) return true;
+    }
+    return false;
+  }
+
+  // Watch a submitted post until X confirms it, then tidy up drafts and the list.
+  let watching = false;
+  async function onSubmit(e) {
+    if (watching || view !== 'home' || !e.target.closest) return;
+    const dialog = e.target.closest('[role="dialog"]');
+    const box = dialog || (composer && composer.contains(e.target) ? composer : null);
+    if (!box) return;
+    if (e.type === 'click') {
+      const btn = e.target.closest('[data-testid="tweetButton"], [data-testid="tweetButtonInline"]');
+      if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true') return;
+    } else if (!e.target.closest(EDITOR)) return;
+
+    const text = readText(box);
+    const draftId = dialog ? null : activeDraft;
+    const toastLink = () => { const a = $('[data-testid="toast"] a[href*="/status/"]'); return a && a.href; };
+    const before = toastLink();
+    let cleared = 0;
+    watching = true;
+    try {
+      for (let i = 0; i < 120; i++) {
+        await sleep(250);
+        const url = toastLink();
+        const id = url && url !== before && (url.match(/status\/(\d+)/) || [])[1];
+        if (!cleared && (id || (!dialog && text.trim() && composer && composer.isConnected && !readText().trim()))) {
+          cleared = i + 1;
+          if (draftId) {
+            if (activeDraft === draftId) activeDraft = null;
+            await save({ drafts: s.drafts.filter((d) => d.id !== draftId) });
+          }
+        }
+        if (id) await addPosts([{ id, text: text.trim() }]);
+        if (id || (cleared && i - cleared > 20)) break;
+      }
+    } finally {
+      watching = false;
+      ui.lists();
+    }
+  }
+
+  // ---- your posts ----
+
+  // Slide X's column right when it would sit under the sidebar.
+  let shift = 0;
+  function clearSidebar() {
+    const column = $('[data-testid="primaryColumn"]');
+    if (!column) return;
+    const side = s.collapsed ? 52 : 236;
+    const want = Math.max(0, Math.ceil(side + 12 - (column.getBoundingClientRect().left - shift)));
+    if (want !== shift) { shift = want; root.style.setProperty('--wo-shift', `${shift}px`); }
+  }
+
+  const plain = (node) => [...node.childNodes].map((n) => n.nodeType === 3 ? n.data : n.nodeName === 'IMG' ? n.alt : plain(n)).join('');
+
+  function readPosts() {
+    const found = [];
+    for (const art of document.querySelectorAll('article[data-testid="tweet"]')) {
+      const author = $('[data-testid="User-Name"] a[href]', art);
+      const mine = !!author && author.getAttribute('href').toLowerCase() === `/${s.handle.toLowerCase()}`;
+      if (art.hasAttribute('data-wo-mine') !== mine) art.toggleAttribute('data-wo-mine', mine);
+      if (!mine) continue;
+      const time = $('a[href*="/status/"] time', art);
+      const id = time && (time.closest('a').getAttribute('href').match(/status\/(\d+)/) || [])[1];
+      const body = $('[data-testid="tweetText"]', art);
+      if (id) found.push({ id, text: body ? plain(body).trim() : '' });
+    }
+    addPosts(found);
+  }
+
+  async function addPosts(found) {
+    const known = new Map(s.posts.map((p) => [p.id, p.text]));
+    const fresh = found.filter((p) => !known.has(p.id));
+    if (!fresh.length) return;
+    const posts = [...s.posts, ...fresh].sort((a, b) => (BigInt(b.id) > BigInt(a.id) ? 1 : -1)).slice(0, 300);
+    await save({ posts });
+    ui.lists();
+  }
+
+  // ---- sidebar and backdrop ----
+
+  function buildPanel() {
+    const host = document.createElement('div');
+    host.id = 'wo-host';
+    const shadow = host.attachShadow({ mode: 'open' });
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(WO_PANEL_CSS);
+    shadow.adoptedStyleSheets = [sheet];
+    // Static markup only. Anything from X or from drafts goes in through textContent.
+    shadow.innerHTML = `
+      <div class="scene"><img alt=""></div>
+      <h1 class="title">Just write.</h1>
+      <div class="fallback" hidden>X’s post box didn’t load here. Its full-screen version may still work.<br><button class="solid">Open the post window</button></div>
+      <button class="open" aria-label="Show sidebar" hidden><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/></svg></button>
+      <nav class="side" aria-label="Writer">
+        <div class="head">
+          <button class="brand" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 16 16"><path d="M2 14c1-6 5-11 12-12-1 6-5 9-9 9M2 14l5-6"/></svg>Writer<svg viewBox="0 0 16 16" style="width:11px"><path d="m3 6 5 5 5-5"/></svg></button>
+          <button class="icon find-btn" aria-label="Search drafts and posts"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg></button>
+          <button class="icon hide-btn" aria-label="Hide sidebar"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/></svg></button>
+        </div>
+        <div class="menu" hidden>
+          <button data-do="settings">X settings</button>
+        </div>
+        <input class="file" type="file" accept="image/*" hidden>
+        <input class="find" type="search" placeholder="Search drafts and posts" aria-label="Search drafts and posts" hidden>
+        <button class="nav new"><svg viewBox="0 0 16 16"><path d="M13.5 8.5v4a1.5 1.5 0 0 1-1.5 1.5H3.5A1.5 1.5 0 0 1 2 12.5V4a1.5 1.5 0 0 1 1.5-1.5h4M6 10l.5-2.5L12.5 1.5l2 2L8.5 9.5z"/></svg>New post</button>
+        <button class="nav me"><svg viewBox="0 0 16 16"><circle cx="8" cy="5" r="3"/><path d="M2.5 14.5c.5-3 2.5-4.5 5.5-4.5s5 1.5 5.5 4.5"/></svg>My profile</button>
+        <div class="lists">
+          <button class="sec" aria-expanded="true">Drafts <svg viewBox="0 0 16 16"><path d="m3 6 5 5 5-5"/></svg></button><div class="group drafts"></div>
+          <button class="sec" aria-expanded="true">My posts <svg viewBox="0 0 16 16"><path d="m3 6 5 5 5-5"/></svg></button><div class="group posts"></div>
+        </div>
+        <div class="foot">
+          <button class="pick">Change backdrop</button>
+          <button class="reset" hidden>Back to default backdrop</button>
+          <div class="day"></div>
+        </div>
+      </nav>
+      <button class="back solid" hidden>Back to writing</button>
+      <div class="note" role="status" hidden></div>`;
+    const q = (sel) => shadow.querySelector(sel);
+    const show = (sel, on) => { q(sel).hidden = !on; };
+    const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; n.textContent = text; return n; };
+    const find = q('.find');
+    let noteTimer;
+
+    // Keep X's keyboard shortcuts (n, j, /…) from firing while typing in the search box.
+    for (const t of ['keydown', 'keypress', 'keyup']) shadow.addEventListener(t, (e) => { if (e.target === find) e.stopPropagation(); });
+
+    const menu = (on) => { show('.menu', on); q('.brand').setAttribute('aria-expanded', on); };
+    q('.brand').onclick = () => menu(q('.menu').hidden);
+    document.addEventListener('click', (e) => { if (!e.composedPath().some((n) => n === q('.brand') || n === q('.menu'))) menu(false); });
+    q('.menu').onclick = (e) => {
+      const act = e.target.dataset.do;
+      menu(false);
+      if (act === 'settings') location.assign('/settings/account');
+    };
+    q('.pick').onclick = () => q('.file').click();
+    q('.reset').onclick = async () => { await save({ backdrop: '' }); api.backdrop(); q('.pick').focus(); };
+    q('.file').onchange = async (e) => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const bmp = await createImageBitmap(file);
+        const k = Math.min(1, 2560 / Math.max(bmp.width, bmp.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+        c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+        await save({ backdrop: c.toDataURL('image/jpeg', 0.88) });
+        api.backdrop();
+      } catch { api.note("That image couldn't be opened. Try a JPG or PNG."); }
+    };
+    const collapse = (on) => {
+      root.classList.toggle('wo-collapsed', on);
+      show('.side', !on); show('.open', on);
+    };
+    q('.hide-btn').onclick = () => { save({ collapsed: true }); collapse(true); q('.open').focus(); };
+    q('.open').onclick = () => { save({ collapsed: false }); collapse(false); q('.hide-btn').focus(); };
+    q('.find-btn').onclick = () => { find.hidden = !find.hidden; find.value = ''; api.lists(); if (!find.hidden) find.focus(); };
+    find.oninput = () => api.lists();
+    q('.new').onclick = newPost;
+    q('.back').onclick = () => location.assign('/home');
+    q('.fallback button').onclick = () => location.assign('/compose/post');
+    q('.me').onclick = async () => { if (await keepText()) { activeDraft = null; api.lists(); goTo('AppTabBar_Profile_Link', s.handle ? `/${s.handle}` : '/home'); } };
+    for (const b of shadow.querySelectorAll('.sec')) b.onclick = () => {
+      const open = b.getAttribute('aria-expanded') !== 'true';
+      b.setAttribute('aria-expanded', open);
+      b.nextElementSibling.hidden = !open;
+    };
+
+    const api = {
+      host,
+      note(text) {
+        const n = q('.note');
+        n.textContent = text; n.hidden = false;
+        clearTimeout(noteTimer);
+        noteTimer = setTimeout(() => { n.hidden = true; }, 4000);
+      },
+      fallback(on) { if (q('.fallback').hidden === on) show('.fallback', on); },
+      backdrop() {
+        host.classList.toggle('custom', !!s.backdrop);
+        show('.reset', !!s.backdrop);
+        q('.scene img').src = s.backdrop || chrome.runtime.getURL('backdrop.jpg');
+      },
+      view(v) {
+        const native = v === 'native';
+        show('.scene', !native);
+        show('.title', v === 'home');
+        show('.back', native && !!s.handle);
+        if (v !== 'home') api.fallback(false);
+        if (native) { show('.side', false); show('.open', false); } else collapse(s.collapsed);
+        q('.new').toggleAttribute('aria-current', false);
+        q('.me').toggleAttribute('aria-current', false);
+        if (v === 'home') q('.new').setAttribute('aria-current', 'page');
+        if (v === 'profile') q('.me').setAttribute('aria-current', 'page');
+      },
+      lists() {
+        const want = find.value.trim().toLowerCase();
+        const match = (x) => x.text.toLowerCase().includes(want);
+        const drafts = s.drafts.filter(match).map((d) => {
+          const row = el('div', d.id === activeDraft ? 'row active' : 'row', '');
+          const open = el('button', '', d.text.trim());
+          open.title = d.text;
+          open.onclick = () => openDraft(d.id);
+          const del = el('button', 'del', 'Delete');
+          del.onclick = async () => {
+            if (!del.classList.contains('sure')) { del.classList.add('sure'); del.textContent = 'Sure?'; return; }
+            if (activeDraft === d.id) activeDraft = null;
+            await save({ drafts: s.drafts.filter((x) => x.id !== d.id) });
+            api.lists();
+          };
+          row.append(open, del);
+          return row;
+        });
+        const posts = s.posts.filter(match).map((p) => {
+          const row = el('div', 'row', '');
+          const open = el('button', '', p.text.replace(/\s+/g, ' ') || 'Post without text');
+          open.title = p.text;
+          open.onclick = async () => { if (await keepText()) location.assign(`/${s.handle}/status/${p.id}`); };
+          row.append(open);
+          return row;
+        });
+        q('.drafts').replaceChildren(...(drafts.length ? drafts : [el('div', 'empty', want ? 'No matching drafts' : 'No drafts yet')]));
+        q('.posts').replaceChildren(...(posts.length ? posts : [el('div', 'empty', want ? 'No matching posts' : 'Open My profile and scroll. Your posts will be listed here.')]));
+        const day = Math.min(WO_DAYS, Math.floor((Date.now() - s.startedAt) / 864e5) + 1);
+        q('.day').textContent = `Day ${day} of ${WO_DAYS}`;
+      },
+    };
+    api.backdrop();
+    api.lists();
+    api.view('wait');
+    document.body.prepend(host);
+    return api;
+  }
+})();
