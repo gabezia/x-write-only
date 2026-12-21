@@ -16,6 +16,7 @@ To stop early, click the extension's icon and choose **End early**.
 - Uses X's own post box, moved and restyled. No API key, and it only posts when you click Post.
 - Saves text drafts in your browser. Images and video are not saved in drafts.
 - Lists your own posts once you open My profile and scroll.
+- Deletes your posts through X's own menu. X asks you to confirm each one.
 - Sends the timeline, Explore, search, notifications, DMs and other people's profiles back to the post box.
 - Lets you use your own backdrop, with a button to go back to the default.
 

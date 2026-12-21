@@ -32,7 +32,7 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .row:hover { background: rgb(236 228 214 / .07); }
 .row > button:first-child { flex: 1; min-width: 0; padding: 7px 8px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; }
 .row.active { background: rgb(236 228 214 / .13); }
-.del { padding: 5px 8px; color: #b8ad9c; font-size: 12px; opacity: 0; }
+.del { flex: none; padding: 5px 8px; color: #b8ad9c; font-size: 12px; opacity: 0; }
 .row:hover .del, .row:focus-within .del, .del.sure { opacity: 1; }
 .del.sure { color: #f0916a; }
 .empty { padding: 6px 8px; color: #a99f8f; line-height: 1.45; font-size: 12.5px; }

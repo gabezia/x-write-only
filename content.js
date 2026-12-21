@@ -16,8 +16,14 @@
   let homeSince = 0;
   let blockedAt = 0;
   let ui;
+  let observer;
+  let timer;
 
-  const save = (patch) => { Object.assign(s, patch); return store.set(patch); };
+  // Resolves to false if Chrome couldn't store it, for example after the extension was reloaded.
+  const save = async (patch) => {
+    Object.assign(s, patch);
+    try { await store.set(patch); return true; } catch { return false; }
+  };
   const endsAt = () => s.startedAt + WO_DAYS * 864e5;
   const dayLabel = (t) => new Date(t).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
 
@@ -48,13 +54,15 @@
   function start() {
     ui = buildPanel();
     let queued = false;
-    new MutationObserver(() => {
+    observer = new MutationObserver(() => {
       if (queued) return;
       queued = true;
       requestAnimationFrame(() => { queued = false; tick(); });
-    }).observe(document.body, { childList: true, subtree: true });
-    setInterval(tick, 500); // catches URL changes that don't touch the DOM
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    timer = setInterval(tick, 500); // catches URL changes that don't touch the DOM
     document.addEventListener('click', onSubmit, true);
+    document.addEventListener('click', onDelete, true);
     document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) onSubmit(e); }, true);
     // The hidden timeline must not play video.
     document.addEventListener('play', (e) => {
@@ -66,6 +74,12 @@
   }
 
   function tick() {
+    // The extension was updated or reloaded, so this copy can't save any more.
+    if (!chrome.runtime?.id) {
+      observer.disconnect();
+      clearInterval(timer);
+      return ui.note('Writer was updated. Refresh this page to keep going.', true);
+    }
     if (Date.now() >= endsAt()) return location.reload();
     if (!ui.host.isConnected) document.body.prepend(ui.host);
 
@@ -83,7 +97,7 @@
       ui.title(!dialog);
       tagComposer(dialog);
     }
-    if (view === 'profile' || view === 'status') { clearSidebar(); readPosts(); }
+    if (view === 'profile' || view === 'status') { clearSidebar(); readPosts(); resumeDelete(); }
     const title = document.title.replace(/^\(\d+\+?\) /, ''); // unread count
     if (title !== document.title) document.title = title;
   }
@@ -152,6 +166,7 @@
       btn.textContent = 'Save draft';
       btn.addEventListener('click', (e) => { e.stopPropagation(); saveDraft(); });
       const post = $(POST, composer);
+      if (!post) return; // X is redrawing the box; the next tick tries again
       post.parentElement.insertBefore(btn, post);
       if (getComputedStyle(post.parentElement).flexDirection === 'column') post.parentElement.style.flexDirection = 'row';
     }
@@ -197,13 +212,9 @@
     if (!text.trim()) return true;
     const old = s.drafts.find((d) => d.id === activeDraft);
     const draft = { id: old ? old.id : crypto.randomUUID(), text, at: Date.now() };
-    try {
-      await save({ drafts: [draft, ...s.drafts.filter((d) => d.id !== draft.id)] });
-      return true;
-    } catch {
-      ui.note("Couldn't save the draft. Copy your text, then reload the page.");
-      return false;
-    }
+    if (await save({ drafts: [draft, ...s.drafts.filter((d) => d.id !== draft.id)] })) return true;
+    ui.note("Couldn't save the draft. Copy your text, then refresh the page.");
+    return false;
   }
 
   async function saveDraft() {
@@ -348,6 +359,74 @@
     ui.lists();
   }
 
+  // ---- deleting ----
+
+  // X does the deleting and asks you to confirm. This opens the right menu for you,
+  // then drops the post from the sidebar once X has removed it.
+  const articleOf = (id) => [...document.querySelectorAll('article[data-testid="tweet"]')]
+    .find((art) => [...art.querySelectorAll('a[href*="/status/"]')].some((a) => a.querySelector('time') && a.getAttribute('href').split('/')[3] === id));
+  // X's Delete item is the red one. Going by colour works in every language.
+  const isDelete = (item) => [item, ...item.querySelectorAll('*')].some((n) => {
+    const [r, g, b] = getComputedStyle(n).color.match(/[\d.]+/g).map(Number);
+    return r > 200 && g < 90 && b < 100;
+  });
+
+  async function deletePost(id) {
+    if (!(await keepText())) return;
+    sessionStorage.setItem('wo-delete', id);
+    location.assign(`/${s.handle}/status/${id}`);
+  }
+
+  async function resumeDelete() {
+    const id = sessionStorage.getItem('wo-delete');
+    if (!id) return;
+    sessionStorage.removeItem('wo-delete');
+    if (location.pathname.split('/')[3] !== id) return;
+    for (let i = 0; i < 60; i++) {
+      await sleep(200);
+      const art = articleOf(id);
+      const caret = art && $('[data-testid="caret"]', art);
+      if (caret) {
+        caret.click();
+        for (let j = 0; j < 20; j++) {
+          await sleep(100);
+          const item = [...document.querySelectorAll('[role="menuitem"]')].find(isDelete);
+          if (item) return item.click();
+        }
+        return ui.note('Choose Delete from the post’s “…” menu.');
+      }
+    }
+    ui.note('X didn’t load that post. If you already deleted it, use Remove from list.');
+    ui.missing(id);
+  }
+
+  let menuPost = null;
+  let deleting = null;
+  async function onDelete(e) {
+    if (!e.target.closest) return;
+    const caret = e.target.closest('[data-testid="caret"]');
+    if (caret) {
+      const art = caret.closest('article');
+      const time = art && $('a[href*="/status/"] time', art);
+      menuPost = time && art.hasAttribute('data-wo-mine') ? time.closest('a').getAttribute('href').split('/')[3] : null;
+      deleting = null;
+      return;
+    }
+    const item = e.target.closest('[role="menuitem"]');
+    if (item) { deleting = isDelete(item) ? menuPost : null; return; }
+    if (!deleting || !e.target.closest('[data-testid="confirmationSheetConfirm"]')) return;
+    const id = deleting;
+    deleting = null;
+    for (let i = 0; i < 40; i++) {
+      await sleep(250);
+      if ($('[data-testid="confirmationSheetConfirm"]') || articleOf(id)) continue;
+      await addPosts([], [id]); // also keeps it from being listed again
+      ui.note('Post deleted.');
+      if (location.pathname.split('/')[3] === id) goHome();
+      return;
+    }
+  }
+
   // ---- sidebar and backdrop ----
 
   function buildPanel() {
@@ -393,6 +472,7 @@
     const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; n.textContent = text; return n; };
     const find = q('.find');
     let noteTimer;
+    let missing = null; // a listed post that X could not show
 
     // Keep X's keyboard shortcuts (n, j, /…) from firing while typing in the search box.
     for (const t of ['keydown', 'keypress', 'keyup']) shadow.addEventListener(t, (e) => { if (e.target === find) e.stopPropagation(); });
@@ -417,8 +497,8 @@
         const c = document.createElement('canvas');
         c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
         c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-        await save({ backdrop: c.toDataURL('image/jpeg', 0.88) });
-        api.backdrop();
+        if (await save({ backdrop: c.toDataURL('image/jpeg', 0.88) })) api.backdrop();
+        else api.note("Couldn't save that image. Refresh the page and try again.");
       } catch { api.note("That image couldn't be opened. Try a JPG or PNG."); }
     };
     const collapse = (on) => {
@@ -441,13 +521,14 @@
 
     const api = {
       host,
-      note(text) {
+      note(text, stay) {
         const n = q('.note');
         n.textContent = text; n.hidden = false;
         clearTimeout(noteTimer);
-        noteTimer = setTimeout(() => { n.hidden = true; }, 4000);
+        if (!stay) noteTimer = setTimeout(() => { n.hidden = true; }, 4000);
       },
       title(on) { if (title.hidden === on) title.hidden = !on; },
+      missing(id) { missing = id; api.lists(); },
       fallback(on) { if (q('.fallback').hidden === on) show('.fallback', on); },
       backdrop() {
         host.classList.toggle('custom', !!s.backdrop);
@@ -489,7 +570,14 @@
           const open = el('button', '', p.text.replace(/\s+/g, ' ') || 'Post without text');
           open.title = p.text;
           open.onclick = async () => { if (await keepText()) location.assign(`/${s.handle}/status/${p.id}`); };
-          row.append(open);
+          const del = el('button', 'del', p.id === missing ? 'Remove from list' : 'Delete');
+          if (p.id === missing) del.classList.add('sure');
+          del.onclick = async () => {
+            if (p.id !== missing) return deletePost(p.id);
+            await save({ posts: s.posts.filter((x) => x.id !== p.id) });
+            api.lists();
+          };
+          row.append(open, del);
           return row;
         });
         q('.drafts').replaceChildren(...(drafts.length ? drafts : [el('div', 'empty', want ? 'No matching drafts' : 'No drafts yet')]));
