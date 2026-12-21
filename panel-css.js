@@ -8,7 +8,7 @@ const WO_PANEL_CSS = `
 .scene img { width: 100%; height: 100%; object-fit: cover; object-position: right center; display: block; }
 /* The sidebar covers the left edge, so slide the painting over and give the composer room. */
 :host(:not(.custom)) .scene img { transform: translateX(calc(var(--wo-side) / 2)); }
-.title { position: fixed; z-index: 1; bottom: calc(100vh - var(--wo-top) + 22px); left: var(--wo-left); width: var(--wo-w); margin: 0;
+.title { position: fixed; z-index: 0; bottom: calc(100vh - var(--wo-top) + 22px); left: var(--wo-left); width: var(--wo-w); margin: 0;
   text-align: center; font: 400 27px/1.25 "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif; text-wrap: balance; text-shadow: 0 1px 12px #000; transition: opacity .4s; }
 .title.fade { opacity: 0; }
 .fallback { position: fixed; z-index: 1; top: var(--wo-top); left: var(--wo-left); width: var(--wo-w); padding: 18px; border-radius: 14px; background: rgb(18 15 12 / .9); font-size: 14px; line-height: 1.5; }

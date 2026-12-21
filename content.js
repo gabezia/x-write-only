@@ -75,7 +75,12 @@
     if (route === 'block') return leave();
     blockedAt = 0;
     if (route !== view) setView(route);
-    if (view === 'home') tagComposer();
+    if (view === 'home') {
+      // Replies and threads open in X's own window, so clear the space behind it.
+      const dialog = !!$('#layers [role="dialog"]');
+      ui.title(!dialog);
+      tagComposer(dialog);
+    }
     if (view === 'profile' || view === 'status') { clearSidebar(); readPosts(); }
     const title = document.title.replace(/^\(\d+\+?\) /, ''); // unread count
     if (title !== document.title) document.title = title;
@@ -108,7 +113,7 @@
 
   // ---- composer ----
 
-  function tagComposer() {
+  function tagComposer(dialog) {
     if (!composer || !composer.isConnected || !$(EDITOR, composer)) {
       composer = null;
       const column = $('[data-testid="primaryColumn"]');
@@ -116,7 +121,7 @@
       let box = editor;
       while (box && box !== column && !($(POST, box) && $('[data-testid="toolBar"]', box))) box = box.parentElement;
       if (!box || box === column) {
-        ui.fallback(Date.now() - homeSince > 10000);
+        ui.fallback(!dialog && Date.now() - homeSince > 10000);
         return;
       }
       document.querySelectorAll('[data-wo-composer]').forEach((n) => n.removeAttribute('data-wo-composer'));
@@ -413,6 +418,7 @@
         clearTimeout(noteTimer);
         noteTimer = setTimeout(() => { n.hidden = true; }, 4000);
       },
+      title(on) { if (title.hidden === on) title.hidden = !on; },
       fallback(on) { if (q('.fallback').hidden === on) show('.fallback', on); },
       backdrop() {
         host.classList.toggle('custom', !!s.backdrop);
