@@ -91,6 +91,8 @@
     if (route === 'block') return leave();
     blockedAt = 0;
     if (route !== view) setView(route);
+    // e.g. /name/status/123/photo/1, /name/status/123/video/1, /name/photo
+    ui.viewer(/^\/[^/]+\/(status\/\d+\/(photo|video)|photo|header_photo)(\/|$)/i.test(location.pathname));
     if (view === 'home') {
       // Replies and threads open in X's own window, so clear the space behind it.
       const dialog = !!$('#layers [role="dialog"]');
@@ -550,6 +552,7 @@
         if (!stay) noteTimer = setTimeout(() => { n.hidden = true; }, 4000);
       },
       title(on) { if (title.hidden === on) title.hidden = !on; },
+      viewer(on) { host.classList.toggle('viewer', on); },
       missing(id) { missing = id; api.lists(); },
       fallback(on) { if (q('.fallback').hidden === on) show('.fallback', on); },
       backdrop() {

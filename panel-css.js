@@ -42,6 +42,8 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .day { padding: 6px 8px 4px; color: #b8ad9c; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .menu { position: absolute; top: 46px; left: 8px; right: 8px; z-index: 3; padding: 5px; border-radius: 10px; background: #211b16; border: 1px solid rgb(236 228 214 / .15); box-shadow: 0 12px 30px rgb(0 0 0 / .5); }
 .menu button { display: block; width: 100%; padding: 8px; text-align: left; }
+/* X's photo and video viewer fills the window and has its close button at the top left. */
+:host(.viewer) .side, :host(.viewer) .open { display: none !important; }
 .open { position: fixed; z-index: 2; top: 10px; left: 10px; padding: 10px; background: rgb(14 12 10 / .7); }
 .solid { padding: 9px 15px; border-radius: 18px; background: #e9dfca; color: #17120d; font-size: 13px; font-weight: 600; }
 .solid:hover { background: #fff; }
