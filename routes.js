@@ -19,6 +19,7 @@ const WO_PROFILE_TABS = new Set(['with_replies', 'media', 'articles', 'highlight
 function woRoute(pathname, handle) {
   const [a = '', b = ''] = pathname.toLowerCase().split('/').filter(Boolean);
   if (!a || WO_NATIVE.has(a)) return 'native';
+  if (a === 'compose' && b === 'articles') return 'native'; // X's article editor is a full page of its own
   if (a === 'home' || a === 'compose' || a === 'intent' || a === 'share') return 'home';
   if (a === 'i') {
     if (b === 'foundmedia') return 'home'; // GIF picker opens over the composer
@@ -28,5 +29,5 @@ function woRoute(pathname, handle) {
   if (!handle) return 'wait';
   if (a !== handle.toLowerCase()) return 'block';
   if (!b || WO_PROFILE_TABS.has(b)) return 'profile';
-  return b === 'status' ? 'status' : 'block';
+  return b === 'status' || b === 'article' ? 'status' : 'block';
 }
