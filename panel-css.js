@@ -48,6 +48,8 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .solid { padding: 9px 15px; border-radius: 18px; background: #e9dfca; color: #17120d; font-size: 13px; font-weight: 600; }
 .solid:hover { background: #fff; }
 .back { position: fixed; z-index: 2; right: 20px; bottom: 20px; }
+/* The send button for DMs is at the bottom right. */
+:host(.messages) .back { right: auto; left: 20px; }
 .note { position: fixed; z-index: 5; left: 50%; bottom: 28px; transform: translateX(-50%); max-width: 90vw; padding: 10px 16px; border-radius: 10px; background: #e9dfca; color: #17120d; font-size: 13.5px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 `;

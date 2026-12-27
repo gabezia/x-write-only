@@ -93,6 +93,7 @@
     if (route !== view) setView(route);
     // e.g. /name/status/123/photo/1, /name/status/123/video/1, /name/photo
     ui.viewer(/^\/[^/]+\/(status\/\d+\/(photo|video)|photo|header_photo)(\/|$)/i.test(location.pathname));
+    ui.messages(/^\/(messages|i\/chat)(\/|$)/i.test(location.pathname));
     if (view === 'home') {
       // Replies and threads open in X's own window, so clear the space behind it.
       const dialog = !!$('#layers [role="dialog"]');
@@ -478,6 +479,7 @@
         <input class="find" type="search" placeholder="Search drafts and posts" aria-label="Search drafts and posts" hidden>
         <button class="nav new"><svg viewBox="0 0 16 16"><path d="M13.5 8.5v4a1.5 1.5 0 0 1-1.5 1.5H3.5A1.5 1.5 0 0 1 2 12.5V4a1.5 1.5 0 0 1 1.5-1.5h4M6 10l.5-2.5L12.5 1.5l2 2L8.5 9.5z"/></svg>New post</button>
         <button class="nav me"><svg viewBox="0 0 16 16"><circle cx="8" cy="5" r="3"/><path d="M2.5 14.5c.5-3 2.5-4.5 5.5-4.5s5 1.5 5.5 4.5"/></svg>My profile</button>
+        <button class="nav dms"><svg viewBox="0 0 16 16"><rect x="1.5" y="3" width="13" height="10" rx="2"/><path d="m2 4.5 6 4.5 6-4.5"/></svg>Messages</button>
         <div class="lists">
           <button class="sec" aria-expanded="true">Drafts <svg viewBox="0 0 16 16"><path d="m3 6 5 5 5-5"/></svg></button><div class="group drafts"></div>
           <button class="sec" aria-expanded="true">My posts <svg viewBox="0 0 16 16"><path d="m3 6 5 5 5-5"/></svg></button><div class="group posts"></div>
@@ -537,6 +539,7 @@
     q('.back').onclick = () => location.assign('/home');
     q('.fallback button').onclick = () => location.assign('/compose/post');
     q('.me').onclick = async () => { if (await keepText()) { activeDraft = null; api.lists(); goTo('AppTabBar_Profile_Link', s.handle ? `/${s.handle}` : '/home'); } };
+    q('.dms').onclick = async () => { if (await keepText()) { activeDraft = null; api.lists(); goTo('AppTabBar_DirectMessage_Link', '/messages'); } };
     for (const b of shadow.querySelectorAll('.sec')) b.onclick = () => {
       const open = b.getAttribute('aria-expanded') !== 'true';
       b.setAttribute('aria-expanded', open);
@@ -553,6 +556,7 @@
       },
       title(on) { if (title.hidden === on) title.hidden = !on; },
       viewer(on) { host.classList.toggle('viewer', on); },
+      messages(on) { host.classList.toggle('messages', on); },
       missing(id) { missing = id; api.lists(); },
       fallback(on) { if (q('.fallback').hidden === on) show('.fallback', on); },
       backdrop() {

@@ -1,6 +1,6 @@
 # Writer for X
 
-A Chrome extension that makes x.com write-only for 30 days. You get a post box, your drafts and your own posts. No timeline.
+A Chrome extension that makes x.com write-only for 30 days. You get a post box, your drafts, your own posts and your messages. No timeline.
 
 ## Install
 
@@ -17,14 +17,15 @@ To stop early, click the extension's icon and choose **End early**.
 - Saves text drafts in your browser. Images and video are not saved in drafts.
 - Lists your own posts once you open My profile and scroll.
 - Deletes your posts through X's own menu. X asks you to confirm each one.
-- Sends the timeline, Explore, search, notifications, DMs and other people's profiles back to the post box.
+- Opens your DMs from Messages in the sidebar.
+- Sends the timeline, Explore, search, notifications and other people's profiles back to the post box.
 - Lets you use your own backdrop, with a button to go back to the default.
 
 Drafts, your list of posts and settings stay in Chrome's local storage. The extension has no server and no analytics.
 
 ## Change what's blocked
 
-Edit the lists at the top of `routes.js`. To allow DMs, for example, move `messages` from `WO_BLOCKED` to `WO_NATIVE`. The number of days and the headlines above the post box are there too.
+Edit the lists at the top of `routes.js`. To allow bookmarks, for example, move `bookmarks` from `WO_BLOCKED` to `WO_NATIVE`. The number of days and the headlines above the post box are there too.
 
 ## Limits
 
