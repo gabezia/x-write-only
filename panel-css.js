@@ -6,8 +6,10 @@ const WO_PANEL_CSS = `
 .scene, .side, .title, .fallback, .open, .back, .note { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #ece4d6; }
 .scene { position: fixed; inset: 0; z-index: 0; background: #0c0a08; }
 .scene img { width: 100%; height: 100%; object-fit: cover; object-position: right center; display: block; }
+.scene canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .8s; }
+.scene canvas.on { opacity: 1; }
 /* The sidebar covers the left edge, so slide the painting over and give the composer room. */
-:host(:not(.custom)) .scene img { transform: translateX(calc(var(--wo-side) / 2)); }
+:host(:not(.custom)) .scene :is(img, canvas) { transform: translateX(calc(var(--wo-side) / 2)); }
 .title { position: fixed; z-index: 0; bottom: calc(100vh - var(--wo-top) + 22px); left: var(--wo-left); width: var(--wo-w); margin: 0;
   text-align: center; font: 400 27px/1.25 "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif; text-wrap: balance; text-shadow: 0 1px 12px #000; transition: opacity .4s; }
 .title.fade { opacity: 0; }
@@ -38,6 +40,16 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .empty { padding: 6px 8px; color: #a99f8f; line-height: 1.45; font-size: 12.5px; }
 .find { width: 100%; margin: 0 0 8px; padding: 8px 10px; border: 1px solid rgb(236 228 214 / .18); border-radius: 8px; background: rgb(0 0 0 / .35); color: inherit; font: inherit; }
 .foot { padding-top: 8px; border-top: 1px solid rgb(236 228 214 / .1); }
+.scenes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; max-height: 46vh; overflow-y: auto; padding-bottom: 4px; scrollbar-width: thin; scrollbar-color: #4a4036 transparent; }
+.foot .tile { padding: 4px; font-size: 12px; color: #cfc5b4; }
+.tile img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 6px; margin-bottom: 4px; }
+.tile[aria-pressed=true] { background: rgb(236 228 214 / .16); color: #fff; }
+.own { grid-column: 1 / -1; }
+.music { position: fixed; z-index: 2; right: 16px; bottom: 16px; padding: 10px; border-radius: 50%; color: #cfc5b4; background: rgb(14 12 10 / .6); }
+.music:hover { background: rgb(40 34 28 / .85); }
+.music[aria-pressed=true] { color: #17120d; background: #e9dfca; }
+.music[aria-pressed=true] .slash { display: none; }
+:host(.viewer) .music { display: none; }
 .foot button { display: block; width: 100%; padding: 7px 8px; text-align: left; }
 .day { padding: 6px 8px 4px; color: #b8ad9c; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .menu { position: absolute; top: 46px; left: 8px; right: 8px; z-index: 3; padding: 5px; border-radius: 10px; background: #211b16; border: 1px solid rgb(236 228 214 / .15); box-shadow: 0 12px 30px rgb(0 0 0 / .5); }

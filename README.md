@@ -18,7 +18,8 @@ To stop early, click the extension's icon and choose **End early**.
 - Lists your own posts once you open My profile and scroll.
 - Deletes your posts through X's own menu. X asks you to confirm each one.
 - Sends the timeline, Explore, search, notifications, DMs and other people's profiles back to the post box.
-- Lets you use your own backdrop, with a button to go back to the default.
+- Has six backdrops: a painting and five modern scenes that move slowly. Or use your own image. Motion is off if your computer is set to reduce motion.
+- Plays quiet classical piano, one piece after another, if you click the note button at the bottom right. It's silent until you do.
 
 Drafts, your list of posts and settings stay in Chrome's local storage. The extension has no server and no analytics.
 
@@ -29,5 +30,11 @@ Edit the lists at the top of `routes.js`. To allow DMs, for example, move `messa
 ## Limits
 
 It works in desktop Chrome only, not the X mobile app. If X changes its page layout, the post box may stop loading until the extension is updated.
+
+## Credits
+
+The five modern backdrops are AI-generated images, animated in the browser.
+
+The music is by Satie, Chopin, Tchaikovsky, Schumann and Bach, and is in the public domain. It was rendered from CC0 scores by the [Mutopia Project](https://www.mutopiaproject.org) with samples from the Salamander Grand Piano by Alexander Holm ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)), softened and with room sound added.
 
 Not affiliated with X.

@@ -9,7 +9,7 @@
   // Hide the page before the first paint; undone below if writing mode is off.
   root.classList.add('wo-on', 'wo-wait');
 
-  let s = { on: true, startedAt: 0, handle: '', drafts: [], posts: [], replies: [], postsV: 0, backdrop: '', collapsed: false };
+  let s = { on: true, startedAt: 0, handle: '', drafts: [], posts: [], replies: [], postsV: 0, backdrop: '', scene: null, collapsed: false };
   let view = 'wait';
   let composer = null;
   let activeDraft = null;
@@ -45,7 +45,7 @@
     if ((c.on && c.on.newValue !== s.on) || (c.startedAt && c.startedAt.newValue !== s.startedAt)) return location.reload();
     // Another X tab changed the lists.
     let changed = false;
-    for (const k of ['drafts', 'posts', 'backdrop']) {
+    for (const k of ['drafts', 'posts', 'backdrop', 'scene']) {
       if (c[k] && JSON.stringify(c[k].newValue) !== JSON.stringify(s[k])) { s[k] = c[k].newValue; changed = true; }
     }
     if (changed && ui) { ui.lists(); ui.backdrop(); }
@@ -462,6 +462,7 @@
     // Static markup only. Anything from X or from drafts goes in through textContent.
     shadow.innerHTML = `
       <div class="scene"><img alt=""></div>
+      <button class="music" aria-pressed="false" aria-label="Classical music" title="Play classical music"><svg viewBox="0 0 16 16"><path d="M6 12V3l7-1.5v9"/><circle cx="4.2" cy="12" r="1.8"/><circle cx="11.2" cy="10.5" r="1.8"/><path class="slash" d="M2 2l12 12"/></svg></button>
       <h1 class="title"></h1>
       <div class="fallback" hidden>X’s post box didn’t load here. Its full-screen version may still work.<br><button class="solid">Open the post window</button></div>
       <button class="open" aria-label="Show sidebar" hidden><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/></svg></button>
@@ -483,8 +484,8 @@
           <button class="sec" aria-expanded="true">My posts <svg viewBox="0 0 16 16"><path d="m3 6 5 5 5-5"/></svg></button><div class="group posts"></div>
         </div>
         <div class="foot">
-          <button class="pick">Change backdrop</button>
-          <button class="reset" hidden>Back to default backdrop</button>
+          <div class="scenes" role="group" aria-label="Backdrop" hidden></div>
+          <button class="pick" aria-expanded="false">Change backdrop</button>
           <div class="day"></div>
         </div>
       </nav>
@@ -509,8 +510,65 @@
       menu(false);
       if (act === 'settings') location.assign('/settings/account');
     };
-    q('.pick').onclick = () => q('.file').click();
-    q('.reset').onclick = async () => { await save({ backdrop: '' }); api.backdrop(); q('.pick').focus(); };
+    q('.pick').onclick = () => {
+      const open = q('.scenes').hidden;
+      show('.scenes', open);
+      q('.pick').setAttribute('aria-expanded', open);
+      q('.pick').textContent = open ? 'Done' : 'Change backdrop';
+    };
+
+    // '' is the painting, 'custom' the uploaded image, anything else one of WO_SCENES.
+    const sceneNow = () => {
+      const id = s.scene ?? (s.backdrop ? 'custom' : ''); // null: saved before there was a choice
+      if (id === 'custom') return s.backdrop ? id : '';
+      return WO_SCENES.some((x) => x.id === id) ? id : '';
+    };
+    const file = (name) => chrome.runtime.getURL(name);
+    const still = matchMedia('(prefers-reduced-motion: reduce)');
+    let shown = null;
+    let stopScene = null;
+    const animate = async (id) => {
+      stopScene?.(); stopScene = null;
+      q('.scene canvas')?.remove();
+      if (!WO_SHADERS[id] || still.matches) return;
+      try {
+        const bmp = await createImageBitmap(await (await fetch(file(`backdrops/${id}.jpg`))).blob());
+        if (shown !== id || still.matches) return; // changed again while loading
+        q('.scene canvas')?.remove();
+        const canvas = document.createElement('canvas');
+        q('.scene').append(canvas);
+        stopScene = woAnimate(canvas, id, bmp, () => canvas.classList.add('on'));
+        if (!stopScene) canvas.remove(); // no WebGL: the still picture stays
+      } catch { /* the still picture stays */ }
+    };
+    still.addEventListener('change', () => animate(shown));
+
+    // Music: silent until clicked, and silent again after a reload. One piece follows another.
+    let audio = null;
+    let track = 0;
+    let fade;
+    const music = (on) => {
+      if (!audio) {
+        if (!on) return;
+        audio = new Audio(file(`music/${WO_MUSIC[track].id}.mp3`));
+        audio.volume = 0;
+        audio.onended = () => {
+          track = (track + 1) % WO_MUSIC.length;
+          audio.src = file(`music/${WO_MUSIC[track].id}.mp3`);
+          music(true);
+        };
+      }
+      const b = q('.music');
+      b.setAttribute('aria-pressed', on);
+      b.title = on ? `Stop the music (${WO_MUSIC[track].name})` : 'Play classical music';
+      clearInterval(fade);
+      if (on) audio.play().catch(() => { if (b.getAttribute('aria-pressed') === 'true') { music(false); api.note("The music couldn't start. Try again."); } });
+      fade = setInterval(() => {
+        audio.volume = Math.max(0, Math.min(0.5, audio.volume + (on ? 0.025 : -0.05)));
+        if (on ? audio.volume >= 0.5 : audio.volume <= 0) { clearInterval(fade); if (!on) audio.pause(); }
+      }, 40);
+    };
+    q('.music').onclick = () => music(q('.music').getAttribute('aria-pressed') !== 'true');
     q('.file').onchange = async (e) => {
       const file = e.target.files[0];
       e.target.value = '';
@@ -521,7 +579,7 @@
         const c = document.createElement('canvas');
         c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
         c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-        if (await save({ backdrop: c.toDataURL('image/jpeg', 0.88) })) api.backdrop();
+        if (await save({ backdrop: c.toDataURL('image/jpeg', 0.88), scene: 'custom' })) api.backdrop();
         else api.note("Couldn't save that image. Refresh the page and try again.");
       } catch { api.note("That image couldn't be opened. Try a JPG or PNG."); }
     };
@@ -556,13 +614,39 @@
       missing(id) { missing = id; api.lists(); },
       fallback(on) { if (q('.fallback').hidden === on) show('.fallback', on); },
       backdrop() {
-        host.classList.toggle('custom', !!s.backdrop);
-        show('.reset', !!s.backdrop);
-        q('.scene img').src = s.backdrop || chrome.runtime.getURL('backdrop.jpg');
+        const id = sceneNow();
+        host.classList.toggle('custom', id === 'custom');
+        const src = id === 'custom' ? s.backdrop : file(id ? `backdrops/${id}.jpg` : 'backdrop.jpg');
+        if (q('.scene img').src !== src) q('.scene img').src = src;
+        if (id !== shown) { shown = id; animate(id); }
+        const tile = (key, name, thumb) => {
+          const b = el('button', 'tile', '');
+          const img = el('img', '', '');
+          img.alt = ''; img.src = thumb;
+          b.append(img, el('span', '', name));
+          b.setAttribute('aria-pressed', key === id);
+          b.dataset.scene = key;
+          b.onclick = async () => {
+            await save({ scene: key });
+            api.backdrop();
+            q(`.tile[data-scene="${key}"]`).focus();
+          };
+          return b;
+        };
+        const own = el('button', 'own', s.backdrop ? 'Replace your image' : 'Use your own image');
+        own.onclick = () => q('.file').click();
+        q('.scenes').replaceChildren(
+          tile('', 'Painting', file('backdrops/painting-thumb.jpg')),
+          ...WO_SCENES.map((x) => tile(x.id, x.name, file(`backdrops/${x.id}-thumb.jpg`))),
+          ...(s.backdrop ? [tile('custom', 'Your image', s.backdrop)] : []),
+          own,
+        );
       },
       view(v) {
         const native = v === 'native';
         show('.scene', !native);
+        show('.music', !native);
+        if (native) music(false);
         show('.title', v === 'home');
         show('.back', native && !!s.handle);
         if (v !== 'home') api.fallback(false);
