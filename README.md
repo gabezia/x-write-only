@@ -9,6 +9,12 @@ A Chrome extension that makes x.com write-only for 30 days. You get a post box, 
 3. Click **Load unpacked** and choose the folder that contains `manifest.json`.
 4. Open x.com. Day 1 starts then.
 
+On a Mac, you can have it update itself instead of downloading a ZIP. Paste this into Terminal, then do steps 2 to 4 with the `writer-for-x` folder in your home folder. After that, refresh X to get the latest version.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gabezia/x-write-only/main/mac-setup.sh | bash
+```
+
 To stop early, click the extension's icon and choose **End early**.
 
 ## What it does

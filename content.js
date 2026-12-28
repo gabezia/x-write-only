@@ -51,7 +51,18 @@
     if (changed && ui) { ui.lists(); ui.backdrop(); }
   });
 
+  // If newer files are on disk, the extension restarts and this page reloads to pick them up.
+  function checkUpdate() {
+    if (Date.now() - Number(sessionStorage.getItem('wo-updated') || 0) < 60000) return; // never loop
+    chrome.runtime.sendMessage('check-update').then((newer) => {
+      if (!newer) return;
+      sessionStorage.setItem('wo-updated', Date.now());
+      setTimeout(() => location.reload(), 1200);
+    }).catch(() => {});
+  }
+
   function start() {
+    checkUpdate();
     ui = buildPanel();
     let queued = false;
     observer = new MutationObserver(() => {
