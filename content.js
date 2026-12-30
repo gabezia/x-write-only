@@ -179,7 +179,7 @@
         return;
       }
       document.querySelectorAll('[data-wo-composer]').forEach((n) => n.removeAttribute('data-wo-composer'));
-      box.setAttribute('data-wo-composer', '');
+      box.setAttribute('data-wo-composer', box.dataset.composer);
       composer = box;
       ui.fallback(false);
       const editor = $('textarea', box);

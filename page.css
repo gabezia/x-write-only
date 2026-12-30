@@ -40,7 +40,7 @@ html.wo-home [data-wo-composer] {
   max-height: calc(100vh - var(--wo-top) - 24px) !important;
   overflow-y: auto !important;
   scrollbar-width: none;
-  padding: 6px 2px 0 !important;
+  padding: 22px 24px 18px !important;
   box-sizing: border-box !important;
   border: 1px solid rgb(236 228 214 / 0.14) !important;
   border-radius: 14px !important;
@@ -54,8 +54,11 @@ html.wo-home [data-wo-composer] {
   --x-bg-primary: transparent; --x-btn-primary: #e9dfca; --x-border-divider: rgb(236 228 214 / 0.14);
   color: #ece4d6 !important;
 }
+/* X has two versions of the box, and one brings its own inner spacing. Use only ours, so both look the same. */
+html.wo-home [data-wo-composer="v2"] > div:first-child { padding: 0 !important; }
+html.wo-home [data-wo-composer="v2"] div:has(> div [data-wo-post]):not(:has(textarea)) { padding-bottom: 0 !important; }
 html.wo-home [data-wo-avatar] { display: none !important; }
-html.wo-home [data-wo-composer] [data-wo-scroll] { min-height: 72px; max-height: 32vh; }
+html.wo-home [data-wo-composer] [data-wo-scroll] { min-height: 92px; max-height: 32vh; }
 html.wo-home [data-wo-composer] textarea { caret-color: #d9a441 !important; }
 html.wo-home [data-wo-composer] textarea::placeholder { color: #a99f8f !important; }
 html.wo-home [data-wo-composer] [data-wo-post] { background: #e9dfca !important; color: #17120d !important; }
