@@ -10,7 +10,7 @@ const WO_HEADLINES = [
 ];
 const WO_HEADLINE_SECONDS = 8;
 const WO_BLOCKED = new Set(['explore', 'search', 'notifications', 'communities', 'lists', 'jobs', 'hashtag', 'topics', 'bookmarks', 'who_to_follow', 'connect_people']);
-const WO_BLOCKED_I = new Set(['bookmarks', 'grok', 'trending', 'lists', 'communities', 'timeline', 'status', 'events', 'topics', 'spaces', 'broadcasts', 'connect_people', 'jf', 'web', 'user', 'premium_sign_up']);
+const WO_BLOCKED_I = new Set(['bookmarks', 'history', 'grok', 'trending', 'lists', 'communities', 'timeline', 'status', 'events', 'topics', 'spaces', 'broadcasts', 'connect_people', 'jf', 'web', 'user', 'premium_sign_up']);
 const WO_NATIVE = new Set(['messages', 'settings', 'login', 'logout', 'signup', 'account', 'oauth', 'tos', 'privacy']);
 const WO_PROFILE_TABS = new Set(['with_replies', 'media', 'articles', 'highlights', 'photo', 'header_photo']);
 

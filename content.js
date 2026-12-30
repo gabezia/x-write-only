@@ -1,13 +1,23 @@
 (() => {
   const root = document.documentElement;
   const $ = (sel, from = document) => from.querySelector(sel);
-  const EDITOR = '[data-testid="tweetTextarea_0"]';
-  const POST = '[data-testid="tweetButtonInline"]';
+  // Overlays X opens on top of the page: pop-ups, menus, confirmations.
+  const DIALOG = '[role="dialog"], [role="alertdialog"]';
+  const OVERLAY = `${DIALOG}, [data-base-ui-portal], [popover]`;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const store = chrome.storage.local;
 
   // Hide the page before the first paint; undone below if writing mode is off.
-  root.classList.add('wo-on', 'wo-wait');
+  // X owns <html> and wipes its attributes when it starts, so put the classes back whenever they go.
+  const classes = new Set(['wo-on', 'wo-wait']);
+  const applyClasses = () => { for (const c of classes) if (!root.classList.contains(c)) root.classList.add(c); };
+  const setClass = (name, on) => {
+    if (on) classes.add(name); else classes.delete(name);
+    root.classList.toggle(name, on);
+  };
+  const keepClasses = new MutationObserver(applyClasses);
+  applyClasses();
+  keepClasses.observe(root, { attributes: true, attributeFilter: ['class'] });
 
   let s = { on: true, startedAt: 0, handle: '', drafts: [], posts: [], replies: [], postsV: 0, backdrop: '', scene: null, collapsed: false };
   let view = 'wait';
@@ -33,7 +43,8 @@
     if (s.postsV !== 2) save({ posts: [], postsV: 2 });
     if (!s.startedAt) save({ on: true, startedAt: Date.now() });
     if (!s.on || Date.now() >= endsAt()) {
-      root.classList.remove('wo-on', 'wo-wait');
+      keepClasses.disconnect();
+      root.classList.remove(...classes);
       return;
     }
     if (document.body) start();
@@ -70,14 +81,14 @@
       queued = true;
       requestAnimationFrame(() => { queued = false; tick(); });
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(root, { childList: true, subtree: true });
     timer = setInterval(tick, 500); // catches URL changes that don't touch the DOM
     document.addEventListener('click', onSubmit, true);
     document.addEventListener('click', onDelete, true);
     document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) onSubmit(e); }, true);
     // The hidden timeline must not play video.
     document.addEventListener('play', (e) => {
-      if (view === 'home' && !(composer && composer.contains(e.target)) && !e.target.closest('#layers')) e.target.pause();
+      if (view === 'home' && !(composer && composer.contains(e.target)) && !e.target.closest(OVERLAY)) e.target.pause();
     }, true);
     const note = sessionStorage.getItem('wo-note');
     if (note) { sessionStorage.removeItem('wo-note'); ui.note(note); }
@@ -94,7 +105,7 @@
     if (Date.now() >= endsAt()) return location.reload();
     if (!ui.host.isConnected) document.body.prepend(ui.host);
 
-    const link = $('a[data-testid="AppTabBar_Profile_Link"]');
+    const link = profileLink();
     const handle = link && link.getAttribute('href').split('/')[1];
     if (handle && handle !== s.handle) { save({ handle, posts: [], replies: [] }); ui.lists(); }
 
@@ -106,7 +117,7 @@
     ui.viewer(/^\/[^/]+\/(status\/\d+\/(photo|video)|photo|header_photo)(\/|$)/i.test(location.pathname));
     if (view === 'home') {
       // Replies and threads open in X's own window, so clear the space behind it.
-      const dialog = !!$('#layers [role="dialog"]');
+      const dialog = !!$(DIALOG);
       ui.title(!dialog);
       tagComposer(dialog);
     }
@@ -118,9 +129,9 @@
   function setView(v) {
     view = v;
     homeSince = Date.now();
-    root.classList.toggle('wo-home', v === 'home');
-    root.classList.toggle('wo-profile', v === 'profile' || v === 'status');
-    root.classList.toggle('wo-wait', v === 'wait');
+    setClass('wo-home', v === 'home');
+    setClass('wo-profile', v === 'profile' || v === 'status');
+    setClass('wo-wait', v === 'wait');
     ui.view(v);
   }
 
@@ -128,28 +139,42 @@
     const note = `That page is closed until ${dayLabel(endsAt())}.`;
     if (!blockedAt) {
       blockedAt = Date.now();
-      const home = $('a[data-testid="AppTabBar_Home_Link"]');
+      const home = navLink('/home');
       if (home) { ui.note(note); return home.click(); }
     } else if (Date.now() - blockedAt < 1000) return;
     sessionStorage.setItem('wo-note', note);
     location.replace('/home');
   }
 
-  function goTo(testid, path) {
-    const link = $(`a[data-testid="${testid}"]`);
-    if (link) link.click(); else location.assign(path);
+  // X's own sidebar stays on the page, hidden, and its links switch pages without a reload.
+  const navLink = (path) => $(`[data-app-frame-nav] a[href="${path}"]`);
+
+  // Your profile is the link to a bare /name with the plain person icon.
+  function profileLink() {
+    const mine = s.handle && navLink(`/${s.handle}`);
+    if (mine) return mine;
+    return [...document.querySelectorAll('[data-app-frame-nav] a[href^="/"]')].find((a) => {
+      const name = a.getAttribute('href').slice(1);
+      return /^\w{1,15}$/.test(name) && name !== 'home' && !WO_BLOCKED.has(name) && !WO_NATIVE.has(name)
+        && $('svg[data-icon="icon-person"], svg[data-icon="icon-person-fill"]', a);
+    });
+  }
+
+  function goTo(...paths) {
+    const link = paths.map(navLink).find(Boolean);
+    if (link) link.click(); else location.assign(paths[0]);
   }
 
   // ---- composer ----
 
+  // The post button is the last one in the box that has words on it, in any language.
+  const postButton = (box) => [...box.querySelectorAll('button')].reverse().find((b) => b.id !== 'wo-save' && b.textContent.trim());
+
   function tagComposer(dialog) {
-    if (!composer || !composer.isConnected || !$(EDITOR, composer)) {
+    if (!composer || !composer.isConnected || !$('textarea', composer)) {
       composer = null;
-      const column = $('[data-testid="primaryColumn"]');
-      const editor = column && $(EDITOR, column);
-      let box = editor;
-      while (box && box !== column && !($(POST, box) && $('[data-testid="toolBar"]', box))) box = box.parentElement;
-      if (!box || box === column) {
+      const box = [...document.querySelectorAll('main [data-composer]')].find((n) => !n.closest(OVERLAY) && $('textarea', n) && postButton(n));
+      if (!box) {
         ui.fallback(!dialog && Date.now() - homeSince > 10000);
         return;
       }
@@ -157,19 +182,30 @@
       box.setAttribute('data-wo-composer', '');
       composer = box;
       ui.fallback(false);
-
-      // If the avatar sits inside the box, hide the column it is in.
-      let avatar = $('[data-testid^="UserAvatar-Container"]', box);
-      while (avatar && avatar.parentElement !== box && !avatar.parentElement.contains(editor)) avatar = avatar.parentElement;
-      if (avatar) avatar.setAttribute('data-wo-avatar', '');
-
-      // position: fixed only works if no ancestor is transformed.
-      for (let n = box.parentElement; n && n !== document.body; n = n.parentElement) {
-        const c = getComputedStyle(n);
-        if (c.transform !== 'none' || c.filter !== 'none' || c.willChange !== 'auto' || c.contain !== 'none' || c.perspective !== 'none') n.setAttribute('data-wo-flat', '');
+      const editor = $('textarea', box);
+      editor.placeholder = 'Write a post…';
+      for (let n = editor.parentElement; n !== box; n = n.parentElement) {
+        if (/auto|scroll/.test(getComputedStyle(n).overflowY)) { n.setAttribute('data-wo-scroll', ''); break; }
       }
+      flatten();
       editor.focus({ preventScroll: true });
     }
+
+    // Your picture sits in a column beside the text.
+    if (!$('[data-wo-avatar]', composer)) {
+      for (let n = $('textarea', composer); n !== composer; n = n.parentElement) {
+        const side = n.previousElementSibling;
+        if (side && (side.matches('img') || $('img', side))) { side.setAttribute('data-wo-avatar', ''); break; }
+      }
+    }
+    const post = postButton(composer);
+    if (post && !post.hasAttribute('data-wo-post')) {
+      $('[data-wo-post]', composer)?.removeAttribute('data-wo-post');
+      post.setAttribute('data-wo-post', '');
+    }
+    // X can restyle the page around the box while it loads, which would move it.
+    const want = parseFloat(getComputedStyle(composer).top);
+    if (Math.abs(composer.getBoundingClientRect().top - want) > 2) flatten();
 
     let btn = $('#wo-save', composer);
     if (!btn) {
@@ -178,7 +214,6 @@
       btn.type = 'button';
       btn.textContent = 'Save draft';
       btn.addEventListener('click', (e) => { e.stopPropagation(); saveDraft(); });
-      const post = $(POST, composer);
       if (!post) return; // X is redrawing the box; the next tick tries again
       post.parentElement.insertBefore(btn, post);
       if (getComputedStyle(post.parentElement).flexDirection === 'column') post.parentElement.style.flexDirection = 'row';
@@ -187,35 +222,33 @@
     if (btn.disabled !== empty) btn.disabled = empty;
   }
 
-  function readText(box = composer) {
-    const editor = box && $(EDITOR, box);
-    if (!editor) return '';
-    const blocks = editor.querySelectorAll('[data-block="true"]');
-    return (blocks.length ? [...blocks].map((b) => b.textContent).join('\n') : editor.innerText).replace(/\u200b/g, '');
+  // position: fixed only works if no ancestor is transformed or contained.
+  function flatten() {
+    for (let n = composer.parentElement; n && n !== document.body; n = n.parentElement) {
+      const c = getComputedStyle(n);
+      if (['transform', 'translate', 'rotate', 'scale', 'filter', 'backdropFilter', 'contain', 'perspective'].some((k) => c[k] && c[k] !== 'none')
+        || c.willChange !== 'auto' || (c.containerType && c.containerType !== 'normal') || c.contentVisibility === 'auto') n.setAttribute('data-wo-flat', '');
+    }
   }
 
-  // X's editor keeps its own state, so text has to go in the way a paste would.
+  function readText() {
+    const editor = composer && $('textarea', composer);
+    return editor ? editor.value : '';
+  }
+
   async function setText(text) {
-    const editor = composer && $(EDITOR, composer);
+    const editor = composer && $('textarea', composer);
     if (!editor) return false;
-    const target = editor.isContentEditable ? editor : $('[contenteditable="true"]', editor) || editor;
-    target.focus({ preventScroll: true });
-    await sleep(30);
-    if (readText()) {
-      document.execCommand('selectAll');
-      await sleep(60);
-      // A synthetic Backspace goes through the editor's own handler. Deleting with
-      // execCommand would change the DOM behind React's back and crash the page.
-      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', keyCode: 8, which: 8, bubbles: true, cancelable: true }));
-      await sleep(80);
-      if (readText()) return false;
+    replaced = true;
+    editor.focus({ preventScroll: true });
+    editor.select();
+    // Typing it in, rather than setting the value, tells X about the change and keeps undo working.
+    if (editor.value || text) document.execCommand(text ? 'insertText' : 'delete', false, text);
+    if (editor.value !== text) {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(editor, text);
+      editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
     }
-    if (text) {
-      const data = new DataTransfer();
-      data.setData('text/plain', text);
-      target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
-      await sleep(120);
-    }
+    await sleep(80);
     return readText().trim() === text.trim();
   }
 
@@ -231,11 +264,10 @@
   }
 
   async function saveDraft() {
-    const media = $('[data-testid="attachments"]', composer);
+    const hasMedia = !!$('[data-tile-slot], img[src^="blob:"], video', composer);
     if (!(await keepText())) return;
     activeDraft = null;
     // With media attached the composer stays as it is: only text can be saved.
-    const hasMedia = media && media.childElementCount;
     if (!hasMedia) await setText('');
     ui.lists();
     ui.note(hasMedia ? 'Text saved. Images and video are not kept in drafts.' : 'Draft saved.');
@@ -260,7 +292,7 @@
   }
 
   async function goHome() {
-    goTo('AppTabBar_Home_Link', '/home');
+    goTo('/home');
     for (let i = 0; i < 50; i++) {
       await sleep(100);
       if (view === 'home' && composer && composer.isConnected) return true;
@@ -268,40 +300,38 @@
     return false;
   }
 
-  // Watch a submitted post until X confirms it, then tidy up drafts and the list.
+  // Watch a submitted post until X empties the box, then tidy up drafts and the list.
   let watching = false;
+  let replaced = false; // the box was emptied or refilled from the sidebar, not by posting
   async function onSubmit(e) {
-    if (watching || view !== 'home' || !e.target.closest) return;
-    const dialog = e.target.closest('[role="dialog"]');
-    const box = dialog || (composer && composer.contains(e.target) ? composer : null);
-    if (!box) return;
+    if (watching || view !== 'home' || !composer || !e.target.closest || !composer.contains(e.target)) return;
     if (e.type === 'click') {
-      const btn = e.target.closest('[data-testid="tweetButton"], [data-testid="tweetButtonInline"]');
+      const btn = e.target.closest('[data-wo-post]');
       if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true') return;
-    } else if (!e.target.closest(EDITOR)) return;
+    } else if (!e.target.matches('textarea')) return;
 
-    const text = readText(box);
-    const draftId = dialog ? null : activeDraft;
-    const toastLink = () => { const a = $('[data-testid="toast"] a[href*="/status/"]'); return a && a.href; };
-    const before = toastLink();
-    let cleared = 0;
+    const draftId = activeDraft;
+    const sentAt = Date.now();
+    if (!readText().trim()) return; // nothing to tidy; My profile will list it
     watching = true;
+    replaced = false;
     try {
-      for (let i = 0; i < 120; i++) {
+      let sent = false;
+      for (let i = 0; i < 120 && !sent && !replaced; i++) {
         await sleep(250);
-        const url = toastLink();
-        const id = url && url !== before && (url.match(/status\/(\d+)/) || [])[1];
-        if (!cleared && (id || (!dialog && text.trim() && composer && composer.isConnected && !readText().trim()))) {
-          cleared = i + 1;
-          if (draftId) {
-            if (activeDraft === draftId) activeDraft = null;
-            await save({ drafts: s.drafts.filter((d) => d.id !== draftId) });
-          }
-        }
-        // X's pop-up window is also used for replies, so only trust the main post box.
-        // Posts made in the window are listed on the next visit to My profile.
-        if (id && !dialog) await addPosts([{ id, text: text.trim() }]);
-        if (id || (cleared && i - cleared > 20)) break;
+        sent = !replaced && !!composer && composer.isConnected && !readText().trim();
+      }
+      if (!sent) return;
+      if (draftId) {
+        if (activeDraft === draftId) activeDraft = null;
+        await save({ drafts: s.drafts.filter((d) => d.id !== draftId) });
+        ui.lists();
+      }
+      // X adds a new post to the hidden timeline. If it doesn't, the next visit to My profile lists it.
+      for (let i = 0; i < 40; i++) {
+        const fresh = articles().map(readArticle).filter((p) => p && p.mine && Number(BigInt(p.id) >> 22n) + 1288834974657 > sentAt - 60000);
+        if (fresh.length) { await addPosts(fresh.map(({ id, text }) => ({ id, text }))); break; }
+        await sleep(250);
       }
     } finally {
       watching = false;
@@ -314,8 +344,9 @@
   // Slide X's column right when it would sit under the sidebar.
   let shift = 0;
   function clearSidebar() {
-    const column = $('[data-testid="primaryColumn"]');
+    const column = $('main');
     if (!column) return;
+    if (shift && !root.style.getPropertyValue('--wo-shift')) shift = 0; // X wiped it
     const side = s.collapsed ? 52 : 236;
     const want = Math.max(0, Math.ceil(side + 12 - (column.getBoundingClientRect().left - shift)));
     if (want !== shift) { shift = want; root.style.setProperty('--wo-shift', `${shift}px`); }
@@ -323,13 +354,33 @@
 
   const plain = (node) => [...node.childNodes].map((n) => n.nodeType === 3 ? n.data : n.nodeName === 'IMG' ? n.alt : plain(n)).join('');
 
+  // Posts on the page, leaving out posts quoted inside them.
+  const articles = () => [...document.querySelectorAll('main article')].filter((art) => !art.parentElement.closest('article'));
+  const statusOf = (a) => a.getAttribute('href').match(/^\/(\w+)\/status\/(\d+)/);
+
+  function readArticle(art) {
+    const first = [...art.querySelectorAll('a[href*="/status/"]')].map(statusOf).find(Boolean);
+    if (!first) return null;
+    const [, name, id] = first;
+    // The post's words carry a language. Skip any that belong to a quoted post.
+    const quoted = (n) => {
+      for (let p = n.parentElement; p && p !== art; p = p.parentElement) {
+        const ids = [...p.querySelectorAll('a[href*="/status/"]')].map(statusOf).filter(Boolean).map((m) => m[2]);
+        if (ids.length) return !ids.includes(id);
+      }
+      return false;
+    };
+    const body = [...art.querySelectorAll('[lang]:not(button), .whitespace-pre-wrap')].find((n) => !quoted(n));
+    return { id, mine: name.toLowerCase() === s.handle.toLowerCase(), text: body ? plain(body).trim() : '' };
+  }
+
   // X joins a reply to the post above it with a thin vertical line through the avatars.
   function threadLine(art, where) {
-    const avatar = art && $('[data-testid="Tweet-User-Avatar"], [data-testid^="UserAvatar-Container"]', art);
+    const avatar = art && $('[data-post-avatar]', art);
     const a = avatar && avatar.getBoundingClientRect();
     if (!a || !a.width) return false;
     const middle = a.left + a.width / 2;
-    return [...art.querySelectorAll('div')].some((n) => {
+    return [...art.querySelectorAll('div, span')].some((n) => {
       const r = n.getBoundingClientRect();
       if (r.width < 1 || r.width > 3 || r.height < 3 || Math.abs(r.left + r.width / 2 - middle) > 3) return false;
       return where === 'above' ? r.bottom <= a.top + 4 : r.top >= a.bottom - 4;
@@ -343,19 +394,15 @@
     const listing = location.pathname.split('/').filter(Boolean).length === 1;
     let previous = null;
     const order = []; // your posts, top to bottom
-    for (const art of document.querySelectorAll('article[data-testid="tweet"]')) {
-      const author = $('[data-testid="User-Name"] a[href]', art);
-      const mine = !!author && author.getAttribute('href').toLowerCase() === `/${s.handle.toLowerCase()}`;
+    for (const art of articles()) {
+      const post = readArticle(art);
+      const mine = !!post && post.mine;
       if (art.hasAttribute('data-wo-mine') !== mine) art.toggleAttribute('data-wo-mine', mine);
       const above = previous;
       previous = art;
       if (!mine || !listing) continue;
-      const time = $('a[href*="/status/"] time', art);
-      const id = time && (time.closest('a').getAttribute('href').match(/status\/(\d+)/) || [])[1];
-      const body = $('[data-testid="tweetText"]', art);
-      if (!id) continue;
-      if (threadLine(art, 'above') || threadLine(above, 'below')) replies.push(id);
-      else { found.push({ id, text: body ? plain(body).trim() : '' }); order.push(id); }
+      if (threadLine(art, 'above') || threadLine(above, 'below')) replies.push(post.id);
+      else { found.push({ id: post.id, text: post.text }); order.push(post.id); }
     }
     addPosts(found, replies);
     if (listing) dropMissing(order);
@@ -397,13 +444,18 @@
 
   // X does the deleting and asks you to confirm. This opens the right menu for you,
   // then drops the post from the sidebar once X has removed it.
-  const articleOf = (id) => [...document.querySelectorAll('article[data-testid="tweet"]')]
-    .find((art) => [...art.querySelectorAll('a[href*="/status/"]')].some((a) => a.querySelector('time') && a.getAttribute('href').split('/')[3] === id));
-  // X's Delete item is the red one. Going by colour works in every language.
-  const isDelete = (item) => [item, ...item.querySelectorAll('*')].some((n) => {
-    const [r, g, b] = getComputedStyle(n).color.match(/[\d.]+/g).map(Number);
-    return r > 200 && g < 90 && b < 100;
-  });
+  const articleOf = (id) => articles().find((art) => readArticle(art)?.id === id);
+  const CARET = 'button[aria-haspopup="menu"]:has(svg[data-icon*="more-dots"])';
+  const isDelete = (item) => !!$('svg[data-icon^="icon-trashcan"]', item); // works in every language
+  // X's menus open on press, not on click.
+  const press = (n) => {
+    const init = { bubbles: true, cancelable: true, composed: true, button: 0, detail: 1, pointerType: 'mouse', pointerId: 1, isPrimary: true };
+    n.dispatchEvent(new PointerEvent('pointerdown', { ...init, buttons: 1 }));
+    n.dispatchEvent(new MouseEvent('mousedown', { ...init, buttons: 1 }));
+    n.dispatchEvent(new PointerEvent('pointerup', init));
+    n.dispatchEvent(new MouseEvent('mouseup', init));
+    n.dispatchEvent(new MouseEvent('click', init));
+  };
 
   async function deletePost(id) {
     if (!(await keepText())) return;
@@ -419,9 +471,9 @@
     for (let i = 0; i < 60; i++) {
       await sleep(200);
       const art = articleOf(id);
-      const caret = art && $('[data-testid="caret"]', art);
+      const caret = art && $(CARET, art);
       if (caret) {
-        caret.click();
+        press(caret);
         for (let j = 0; j < 20; j++) {
           await sleep(100);
           const item = [...document.querySelectorAll('[role="menuitem"]')].find(isDelete);
@@ -438,22 +490,22 @@
   let deleting = null;
   async function onDelete(e) {
     if (!e.target.closest) return;
-    const caret = e.target.closest('[data-testid="caret"]');
+    const caret = e.target.closest(CARET);
     if (caret) {
       const art = caret.closest('article');
-      const time = art && $('a[href*="/status/"] time', art);
-      menuPost = time && art.hasAttribute('data-wo-mine') ? time.closest('a').getAttribute('href').split('/')[3] : null;
+      const post = art && readArticle(art);
+      menuPost = post && post.mine ? post.id : null;
       deleting = null;
       return;
     }
     const item = e.target.closest('[role="menuitem"]');
     if (item) { deleting = isDelete(item) ? menuPost : null; return; }
-    if (!deleting || !e.target.closest('[data-testid="confirmationSheetConfirm"]')) return;
+    if (!deleting || !e.target.closest(DIALOG)?.contains(e.target.closest('button'))) return;
     const id = deleting;
     deleting = null;
     for (let i = 0; i < 40; i++) {
       await sleep(250);
-      if ($('[data-testid="confirmationSheetConfirm"]') || articleOf(id)) continue;
+      if ($(DIALOG) || articleOf(id)) continue; // still asking, or you chose Cancel
       await addPosts([], [id]); // also keeps it from being listed again
       ui.note('Post deleted.');
       if (location.pathname.split('/')[3] === id) goHome();
@@ -596,7 +648,7 @@
       } catch { api.note("That image couldn't be opened. Try a JPG or PNG."); }
     };
     const collapse = (on) => {
-      root.classList.toggle('wo-collapsed', on);
+      setClass('wo-collapsed', on);
       show('.side', !on); show('.open', on);
     };
     q('.hide-btn').onclick = () => { save({ collapsed: true }); collapse(true); q('.open').focus(); };
@@ -606,8 +658,8 @@
     q('.new').onclick = newPost;
     q('.back').onclick = () => location.assign('/home');
     q('.fallback button').onclick = () => location.assign('/compose/post');
-    q('.me').onclick = async () => { if (await keepText()) { activeDraft = null; api.lists(); goTo('AppTabBar_Profile_Link', s.handle ? `/${s.handle}` : '/home'); } };
-    q('.dms').onclick = async () => { if (await keepText()) { activeDraft = null; api.lists(); goTo('AppTabBar_DirectMessage_Link', '/messages'); } };
+    q('.me').onclick = async () => { if (await keepText()) { activeDraft = null; api.lists(); goTo(s.handle ? `/${s.handle}` : '/home'); } };
+    q('.dms').onclick = async () => { if (await keepText()) { activeDraft = null; api.lists(); goTo('/i/chat', '/messages'); } };
     for (const b of shadow.querySelectorAll('.sec')) b.onclick = () => {
       const open = b.getAttribute('aria-expanded') !== 'true';
       b.setAttribute('aria-expanded', open);
