@@ -23,7 +23,8 @@
   let view = 'wait';
   let composer = null;
   let activeDraft = null;
-  let homeSince = 0;
+  let missingSince = 0; // when the post box was last seen to be gone
+  let tabTries = 0;
   let blockedAt = 0;
   let ui;
   let observer;
@@ -128,7 +129,8 @@
 
   function setView(v) {
     view = v;
-    homeSince = Date.now();
+    missingSince = Date.now();
+    tabTries = 0;
     setClass('wo-home', v === 'home');
     setClass('wo-profile', v === 'profile' || v === 'status');
     setClass('wo-wait', v === 'wait');
@@ -171,16 +173,24 @@
   const postButton = (box) => [...box.querySelectorAll('button')].reverse().find((b) => b.id !== 'wo-save' && b.textContent.trim());
 
   function tagComposer(dialog) {
-    if (!composer || !composer.isConnected || !$('textarea', composer)) {
+    const drawn = (n) => n.getClientRects().length > 0; // X can keep an unused copy of the box around, not displayed
+    if (!composer || !composer.isConnected || !$('textarea', composer) || !drawn(composer)) {
+      if (composer) missingSince = Date.now();
       composer = null;
-      const box = [...document.querySelectorAll('main [data-composer]')].find((n) => !n.closest(OVERLAY) && $('textarea', n) && postButton(n));
+      const box = [...document.querySelectorAll('main [data-composer]')].find((n) => !n.closest(OVERLAY) && $('textarea', n) && postButton(n) && drawn(n));
       if (!box) {
-        ui.fallback(!dialog && Date.now() - homeSince > 10000);
+        const gone = Date.now() - missingSince;
+        // X leaves the box off its For you tab for some people, for example with an ad blocker on.
+        // Following still has it, and the timeline is hidden either way.
+        const tab = $('main [data-pinned-timeline="following"]');
+        if (tab && tabTries < 2 && gone > 1200 + tabTries * 2500 && tab.getAttribute('aria-selected') !== 'true') { tabTries++; tab.click(); }
+        ui.fallback(!dialog && gone > 7000);
         return;
       }
       document.querySelectorAll('[data-wo-composer]').forEach((n) => n.removeAttribute('data-wo-composer'));
       box.setAttribute('data-wo-composer', box.dataset.composer);
       composer = box;
+      tabTries = 0;
       ui.fallback(false);
       const editor = $('textarea', box);
       editor.placeholder = 'Write a post…';
@@ -657,7 +667,7 @@
     find.oninput = () => api.lists();
     q('.new').onclick = newPost;
     q('.back').onclick = () => location.assign('/home');
-    q('.fallback button').onclick = () => location.assign('/compose/post');
+    q('.fallback button').onclick = () => goTo('/compose/post');
     q('.me').onclick = async () => { if (await keepText()) { activeDraft = null; api.lists(); goTo(s.handle ? `/${s.handle}` : '/home'); } };
     q('.dms').onclick = async () => { if (await keepText()) { activeDraft = null; api.lists(); goTo('/i/chat', '/messages'); } };
     for (const b of shadow.querySelectorAll('.sec')) b.onclick = () => {
