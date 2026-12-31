@@ -25,7 +25,10 @@
   let activeDraft = null;
   let missingSince = 0; // when the post box was last seen to be gone
   let tabTries = 0;
-  let windowTried = false; // X's post window was opened because the box was missing
+  // When X's home page has no post box, X's own post window stands in for it: opened here and styled to look the same.
+  let docking = false; // the post window on this page is standing in for the box, or about to
+  let opens = 0; // times it was opened without staying open
+  let openedAt = 0;
   let unseenSince = 0;
   let retries = 0; // times X's error page was told to try again
   let retriedAt = 0;
@@ -94,6 +97,7 @@
     document.addEventListener('click', onSubmit, true);
     document.addEventListener('click', onDelete, true);
     document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) onSubmit(e); }, true);
+    for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'focusin', 'focusout', 'keydown']) window.addEventListener(t, keepOpen, true);
     // The hidden timeline must not play video.
     document.addEventListener('play', (e) => {
       if (view === 'home' && !(composer && composer.contains(e.target)) && !e.target.closest(OVERLAY)) e.target.pause();
@@ -125,7 +129,13 @@
     ui.viewer(/^\/[^/]+\/(status\/\d+\/(photo|video)|photo|header_photo)(\/|$)/i.test(location.pathname));
     if (view === 'home') {
       // Replies and threads open in X's own window, so clear the space behind it.
-      const dialog = !!$(DIALOG);
+      // The window standing in for the post box doesn't count.
+      const box = windowBox();
+      // Both the normal box and the window are here. Use the window, which is on top, unless the box has text in it.
+      if (box && composer && composer !== box) { if (readText().trim()) docking = false; else composer = null; }
+      const opening = docking && !box && !docked() && Date.now() - openedAt < 4000;
+      const dialog = !opening && [...document.querySelectorAll(DIALOG)].some((n) => n !== composer && !(docking && n === box));
+      setClass('wo-docking', opening);
       ui.title(!dialog);
       try { tagComposer(dialog); } catch (e) {
         lastError = String(e?.stack || e).slice(0, 400);
@@ -139,10 +149,12 @@
   }
 
   function setView(v) {
+    docking = view === 'wait' && plainWindow(); // the page was loaded or refreshed with the window open
+    if (docking) openedAt = Date.now();
+    opens = 0;
     view = v;
     missingSince = Date.now();
     tabTries = 0;
-    windowTried = false;
     retries = retriedAt = followedFor = 0;
     setClass('wo-home', v === 'home');
     setClass('wo-profile', v === 'profile' || v === 'status');
@@ -182,6 +194,29 @@
 
   // ---- composer ----
 
+  // X closes its window on Escape or a click outside it, and pulls the focus back into it.
+  // While the window stands in for the post box, the sidebar has to work and the box has to stay.
+  function keepOpen(e) {
+    if (!docked()) return;
+    const inPanel = (n) => n === ui.host;
+    if (e.type.startsWith('focus')) {
+      if (inPanel(e.target) || inPanel(e.relatedTarget)) e.stopImmediatePropagation();
+      return;
+    }
+    const portal = composer.closest('[data-base-ui-portal]');
+    const menuOpen = [...document.querySelectorAll('[data-base-ui-portal]')].some((n) => n !== portal && [...n.children].some(drawn));
+    if (e.type === 'keydown') {
+      if (e.key === 'Escape' && !menuOpen && !inPanel(e.target)) e.stopImmediatePropagation();
+      return;
+    }
+    if (inPanel(e.target)) {
+      const target = e.composedPath()[0];
+      e.stopImmediatePropagation();
+      // Hand the click to the panel without letting X see it.
+      if (e.type === 'click') { e.preventDefault(); target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); }
+    } else if (!menuOpen && !e.target.closest?.(OVERLAY)) e.stopImmediatePropagation();
+  }
+
   // The post button is the last one in the box that has words on it, in any language.
   const postButton = (box) => [...box.querySelectorAll('button')].reverse().find((b) => b.id !== 'wo-save' && b.textContent.trim());
 
@@ -220,7 +255,18 @@
     if (tab.getAttribute('aria-selected') !== 'true') tab.click();
   }
 
+  const plainWindow = () => location.pathname === '/compose/post' && !location.search;
+  const docked = () => !!composer && composer.isConnected && composer.matches(DIALOG);
+
+  // X's post window, if it is standing in for the box. Replies and quotes keep X's own look.
+  function windowBox() {
+    if (!docking || !plainWindow()) return null;
+    return [...document.querySelectorAll('[role="dialog"][data-composer]')].find((n) => $('textarea', n) && postButton(n) && !$('article', n)) || null;
+  }
+
   function openWindow() {
+    docking = true;
+    openedAt = Date.now();
     const link = navLink('/compose/post') || $('a[href="/compose/post"]');
     if (link) return link.click();
     history.pushState({}, '', '/compose/post');
@@ -247,15 +293,18 @@
     const again = tryAgain();
     const failed = !!again && retries > 0 && Date.now() - retriedAt > 1000; // trying again didn't help
     // Still nothing: use X's own post window, which doesn't depend on its home page.
-    if (!dialog && !windowTried && (failed || gone > 5000)) {
-      windowTried = true;
+    // If it was needed in the last day, don't wait long for the home page again.
+    const patience = Date.now() - Number(localStorage.getItem('wo-window') || 0) < 864e5 ? 800 : 3000;
+    if (!dialog && opens < 3 && (failed || gone > patience) && Date.now() - openedAt > 4000) {
+      opens++;
       openWindow();
     } else if (again && !dialog && retries < RETRY_WAITS.length && Date.now() - retriedAt > RETRY_WAITS[retries]) {
       retries++;
       retriedAt = Date.now();
       again.click();
     }
-    ui.fallback(!dialog && (failed || gone > 1500) ? (windowTried || gone > 7000 ? (again ? 'down' : 'failed') : 'loading') : false);
+    const gaveUp = opens >= 3 && Date.now() - openedAt > 4000;
+    ui.fallback(!dialog && (failed || gone > 1500) ? (gaveUp ? (again ? 'down' : 'failed') : 'loading') : false);
   }
 
   // What the extension can see, for a bug report. No post text and no names.
@@ -265,7 +314,7 @@
     const out = [
       `Writer ${chrome.runtime.getManifest().version}, X ${(root.dataset.appVersion || '?').slice(0, 8)}, ${innerWidth}x${innerHeight}`,
       `classes ${root.className}; main ${document.querySelectorAll('main').length}; textareas ${document.querySelectorAll('textarea').length}; dialogs ${document.querySelectorAll(DIALOG).length}`,
-      `tabs ${[...document.querySelectorAll('[data-pinned-timeline]')].map((n) => `${n.dataset.pinnedTimeline.split(':')[0]}=${n.getAttribute('aria-selected')}`)}; tries ${tabTries}; window ${windowTried}; link ${!!navLink('/compose/post')}; error page ${!!tryAgain()}; retries ${retries}`,
+      `tabs ${[...document.querySelectorAll('[data-pinned-timeline]')].map((n) => `${n.dataset.pinnedTimeline.split(':')[0]}=${n.getAttribute('aria-selected')}`)}; tries ${tabTries}; window ${opens}/${docking}/${docked()}; link ${!!navLink('/compose/post')}; error page ${!!tryAgain()}; retries ${retries}`,
       `boxes ${boxes.length}; error ${lastError || 'none'}`,
     ];
     for (const n of boxes) {
@@ -281,11 +330,17 @@
       if (composer && !unseen.has(composer)) missingSince = Date.now();
       if (composer && !composer.isConnected) rescueText();
       composer = null;
-      const box = [...document.querySelectorAll('[data-composer]')].find((n) => !n.closest(OVERLAY) && !unseen.has(n) && $('textarea', n) && postButton(n) && drawn(n));
+      const box = windowBox() || [...document.querySelectorAll('[data-composer]')].find((n) => !n.closest(OVERLAY) && !unseen.has(n) && $('textarea', n) && postButton(n) && drawn(n));
       if (!box) return boxMissing(dialog);
       document.querySelectorAll('[data-wo-composer]').forEach((n) => n.removeAttribute('data-wo-composer'));
       box.setAttribute('data-wo-composer', box.dataset.composer);
       composer = box;
+      if (docked()) {
+        proven.add(box);
+        localStorage.setItem('wo-window', Date.now());
+        box.closest('[data-base-ui-portal]')?.setAttribute('data-wo-dock', '');
+      }
+      setClass('wo-docking', false);
       tabTries = 0;
       unseenSince = 0;
       boxSince = Date.now();
@@ -293,12 +348,16 @@
       const editor = $('textarea', box);
       editor.placeholder = 'Write a post…';
       for (let n = editor.parentElement; n !== box; n = n.parentElement) {
-        if (/auto|scroll/.test(getComputedStyle(n).overflowY)) { n.setAttribute('data-wo-scroll', ''); break; }
+        if (n.dataset.slot !== 'xds-modal-scroller' && /auto|scroll/.test(getComputedStyle(n).overflowY)) { n.setAttribute('data-wo-scroll', ''); break; }
       }
       flatten();
       editor.focus({ preventScroll: true });
     }
 
+    if (Date.now() - boxSince > 5000) {
+      opens = 0;
+      if (!docked()) localStorage.removeItem('wo-window'); // the normal box is back for good
+    }
     if (retries && Date.now() - boxSince > 15000) retries = retriedAt = followedFor = 0; // it stayed
 
     // Your picture sits in a column beside the text.
@@ -346,14 +405,21 @@
   }
 
   function readText() {
-    const editor = composer && $('textarea', composer);
-    return editor ? editor.value : '';
+    // More than one in the post window, when it holds a thread.
+    const texts = composer ? [...composer.querySelectorAll('textarea')].map((n) => n.value) : [];
+    return texts.length > 1 ? texts.filter((x) => x.trim()).join('\n\n') : texts[0] || '';
   }
 
   async function setText(text) {
     const editor = composer && $('textarea', composer);
     if (!editor) return false;
     replaced = true;
+    for (const other of [...composer.querySelectorAll('textarea')].slice(1)) {
+      if (!other.value) continue;
+      other.focus({ preventScroll: true });
+      other.select();
+      document.execCommand('delete');
+    }
     editor.focus({ preventScroll: true });
     editor.select();
     // Typing it in, rather than setting the value, tells X about the change and keeps undo working.
@@ -375,6 +441,15 @@
     if (await save({ drafts: [draft, ...s.drafts.filter((d) => d.id !== draft.id)] })) return true;
     ui.note("Couldn't save the draft. Copy your text, then refresh the page.");
     return false;
+  }
+
+  // Before going to another page. X would ask about unsaved text in its window, but it is in Drafts by now.
+  async function leaveBox() {
+    if (!(await keepText())) return false;
+    if (docked()) await setText('');
+    activeDraft = null;
+    ui.lists();
+    return true;
   }
 
   async function saveDraft() {
@@ -399,7 +474,7 @@
 
   async function newPost() {
     if (view !== 'home') return goHome();
-    if (!composer) return goTo('/compose/post');
+    if (!composer) return openWindow();
     if (!(await keepText())) return;
     activeDraft = null;
     await setText('');
@@ -408,7 +483,7 @@
 
   async function goHome() {
     goTo('/home');
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 100; i++) {
       await sleep(100);
       if (view === 'home' && composer && composer.isConnected) return true;
     }
@@ -427,6 +502,8 @@
 
     const draftId = activeDraft;
     const sentAt = Date.now();
+    const box = composer;
+    const inWindow = docked();
     if (!readText().trim()) return; // nothing to tidy; My profile will list it
     watching = true;
     replaced = false;
@@ -434,7 +511,8 @@
       let sent = false;
       for (let i = 0; i < 120 && !sent && !replaced; i++) {
         await sleep(250);
-        sent = !replaced && !!composer && composer.isConnected && !readText().trim();
+        // The post window closes once the post is sent; the normal box stays and empties.
+        sent = !replaced && (inWindow ? view === 'home' && !box.isConnected : !!composer && composer.isConnected && !readText().trim());
       }
       if (!sent) return;
       if (draftId) {
@@ -573,7 +651,7 @@
   };
 
   async function deletePost(id) {
-    if (!(await keepText())) return;
+    if (!(await leaveBox())) return;
     sessionStorage.setItem('wo-delete', id);
     location.assign(`/${s.handle}/status/${id}`);
   }
@@ -776,8 +854,8 @@
       try { await navigator.clipboard.writeText(details()); api.note('Details copied.'); } catch { api.note("Couldn't copy. Click the page and try again."); }
     };
     q('.fallback .solid').onclick = () => { if (location.pathname === '/compose/post') location.reload(); else goTo('/compose/post'); };
-    q('.me').onclick = async () => { if (await keepText()) { activeDraft = null; api.lists(); goTo(s.handle ? `/${s.handle}` : '/home'); } };
-    q('.dms').onclick = async () => { if (await keepText()) { activeDraft = null; api.lists(); goTo('/i/chat', '/messages'); } };
+    q('.me').onclick = async () => { if (await leaveBox()) goTo(s.handle ? `/${s.handle}` : '/home'); };
+    q('.dms').onclick = async () => { if (await leaveBox()) goTo('/i/chat', '/messages'); };
     for (const b of shadow.querySelectorAll('.sec')) b.onclick = () => {
       const open = b.getAttribute('aria-expanded') !== 'true';
       b.setAttribute('aria-expanded', open);

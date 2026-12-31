@@ -20,6 +20,7 @@ To stop early, click the extension's icon and choose **End early**.
 ## What it does
 
 - Uses X's own post box, moved and restyled. No API key, and it only posts when you click Post.
+- If X's home page has no post box, uses X's post window instead, styled to look the same. The address then says `x.com/compose/post`.
 - Saves text drafts in your browser. Images and video are not saved in drafts.
 - Opens your messages from the sidebar.
 - Lists your own posts once you open My profile and scroll.

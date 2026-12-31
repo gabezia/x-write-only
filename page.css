@@ -64,6 +64,16 @@ html.wo-home [data-wo-composer] textarea::placeholder { color: #a99f8f !importan
 html.wo-home [data-wo-composer] [data-wo-post] { background: #e9dfca !important; color: #17120d !important; }
 html.wo-home [data-wo-composer] [data-wo-post]:is(:disabled, [aria-disabled="true"]) { background: #3b342c !important; color: #b8ad9c !important; opacity: 1 !important; }
 
+/* X's post window standing in for the box, when X's home page has none. Drop everything that makes it a pop-up. */
+html.wo-docking [data-base-ui-portal], html.wo-docking [data-base-ui-portal] * { visibility: hidden !important; }
+html.wo-home [data-wo-dock] > [data-base-ui-inert]:not([data-slot="xds-modal-viewport"]) { display: none !important; }
+html.wo-home [data-wo-composer][role="dialog"] {
+  --x-modal-bg: transparent; --x-modal-pad: 0px;
+  transform: none !important; translate: none !important; scale: none !important; opacity: 1 !important; transition: none !important; animation: none !important;
+}
+html.wo-home [data-wo-composer][role="dialog"] [data-slot="xds-modal-header"] { display: none !important; }
+html.wo-home [data-wo-composer][role="dialog"] textarea { min-height: 92px !important; }
+
 #wo-save {
   flex: none; align-self: center; margin: 0 4px 0 8px; padding: 0 12px; height: 32px;
   border: 0; border-radius: 16px; background: transparent; color: #cfc5b4;
