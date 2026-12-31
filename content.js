@@ -207,7 +207,7 @@
       windowTried = true;
       navLink('/compose/post')?.click();
     }
-    ui.fallback(!dialog && gone > 1500 ? (gone > 7000 ? 'failed' : 'loading') : false);
+    ui.fallback(!dialog && gone > 1500 ? (windowTried || gone > 7000 ? 'failed' : 'loading') : false);
   }
 
   // What the extension can see, for a bug report. No post text and no names.
