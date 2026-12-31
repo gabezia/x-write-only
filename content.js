@@ -25,6 +25,9 @@
   let activeDraft = null;
   let missingSince = 0; // when the post box was last seen to be gone
   let tabTries = 0;
+  let windowTried = false; // X's post window was opened because the box was missing
+  let unseenSince = 0;
+  let lastError = '';
   let blockedAt = 0;
   let ui;
   let observer;
@@ -120,7 +123,11 @@
       // Replies and threads open in X's own window, so clear the space behind it.
       const dialog = !!$(DIALOG);
       ui.title(!dialog);
-      tagComposer(dialog);
+      try { tagComposer(dialog); } catch (e) {
+        lastError = String(e?.stack || e).slice(0, 400);
+        composer = null;
+        boxMissing(dialog);
+      }
     }
     if (view === 'profile' || view === 'status') { clearSidebar(); readPosts(); resumeDelete(); }
     const title = document.title.replace(/^\(\d+\+?\) /, ''); // unread count
@@ -131,6 +138,7 @@
     view = v;
     missingSince = Date.now();
     tabTries = 0;
+    windowTried = false;
     setClass('wo-home', v === 'home');
     setClass('wo-profile', v === 'profile' || v === 'status');
     setClass('wo-wait', v === 'wait');
@@ -172,25 +180,64 @@
   // The post button is the last one in the box that has words on it, in any language.
   const postButton = (box) => [...box.querySelectorAll('button')].reverse().find((b) => b.id !== 'wo-save' && b.textContent.trim());
 
+  const drawn = (n) => n.getClientRects().length > 0; // X can keep an unused copy of the box around, not displayed
+  const unseen = new WeakSet(); // boxes that are on the page but can't be seen
+  const proven = new WeakSet(); // boxes that have been seen working; never given up on, as they may hold text
+
+  // Whether the box really shows on screen, not just that it exists.
+  function onScreen(box) {
+    if (!box.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    const b = box.getBoundingClientRect();
+    if (b.width < 100 || b.height < 40) return false;
+    const top = document.elementFromPoint(b.left + b.width / 2, b.top + 12);
+    return !!top && box.contains(top);
+  }
+
+  function boxMissing(dialog) {
+    if (!$('main')) { // X itself is still loading
+      if (Date.now() - missingSince < 12000) return ui.fallback(false);
+    }
+    const gone = Date.now() - missingSince;
+    // X leaves the box off its For you tab for some people, for example with an ad blocker on.
+    // Following still has it, and the timeline is hidden either way.
+    const tab = $('main [data-pinned-timeline="following"]');
+    if (tab && tabTries < 2 && gone > 1200 + tabTries * 2500 && tab.getAttribute('aria-selected') !== 'true') { tabTries++; tab.click(); }
+    // Still nothing: use X's own post window, which doesn't depend on its home page.
+    if (!dialog && !windowTried && gone > 5000) {
+      windowTried = true;
+      navLink('/compose/post')?.click();
+    }
+    ui.fallback(!dialog && gone > 1500 ? (gone > 7000 ? 'failed' : 'loading') : false);
+  }
+
+  // What the extension can see, for a bug report. No post text and no names.
+  function details() {
+    const style = (n) => { const c = getComputedStyle(n); const b = n.getBoundingClientRect(); return `${n.tagName.toLowerCase()} ${c.display}/${c.visibility}/${c.opacity}/${c.position}/z${c.zIndex} ${[b.left, b.top, b.width, b.height].map(Math.round)}`; };
+    const boxes = [...document.querySelectorAll('[data-composer]')];
+    const out = [
+      `Writer ${chrome.runtime.getManifest().version}, X ${(root.dataset.appVersion || '?').slice(0, 8)}, ${innerWidth}x${innerHeight}`,
+      `classes ${root.className}; main ${document.querySelectorAll('main').length}; textareas ${document.querySelectorAll('textarea').length}; dialogs ${document.querySelectorAll(DIALOG).length}`,
+      `tabs ${[...document.querySelectorAll('[data-pinned-timeline]')].map((n) => `${n.dataset.pinnedTimeline.split(':')[0]}=${n.getAttribute('aria-selected')}`)}; tries ${tabTries}; window ${windowTried}; link ${!!navLink('/compose/post')}`,
+      `boxes ${boxes.length}; error ${lastError || 'none'}`,
+    ];
+    for (const n of boxes) {
+      out.push(`box ${n.dataset.composer} main=${!!n.closest('main')} textarea=${!!$('textarea', n)} post=${!!postButton(n)} unseen=${unseen.has(n)}`);
+      for (let e = n; e && e !== root; e = e.parentElement) out.push(`  ${style(e)}`);
+    }
+    return out.join('\n');
+  }
+
   function tagComposer(dialog) {
-    const drawn = (n) => n.getClientRects().length > 0; // X can keep an unused copy of the box around, not displayed
-    if (!composer || !composer.isConnected || !$('textarea', composer) || !drawn(composer)) {
-      if (composer) missingSince = Date.now();
+    if (!composer || !composer.isConnected || !$('textarea', composer) || !drawn(composer) || unseen.has(composer)) {
+      if (composer && !unseen.has(composer)) missingSince = Date.now();
       composer = null;
-      const box = [...document.querySelectorAll('main [data-composer]')].find((n) => !n.closest(OVERLAY) && $('textarea', n) && postButton(n) && drawn(n));
-      if (!box) {
-        const gone = Date.now() - missingSince;
-        // X leaves the box off its For you tab for some people, for example with an ad blocker on.
-        // Following still has it, and the timeline is hidden either way.
-        const tab = $('main [data-pinned-timeline="following"]');
-        if (tab && tabTries < 2 && gone > 1200 + tabTries * 2500 && tab.getAttribute('aria-selected') !== 'true') { tabTries++; tab.click(); }
-        ui.fallback(!dialog && gone > 7000);
-        return;
-      }
+      const box = [...document.querySelectorAll('[data-composer]')].find((n) => !n.closest(OVERLAY) && !unseen.has(n) && $('textarea', n) && postButton(n) && drawn(n));
+      if (!box) return boxMissing(dialog);
       document.querySelectorAll('[data-wo-composer]').forEach((n) => n.removeAttribute('data-wo-composer'));
       box.setAttribute('data-wo-composer', box.dataset.composer);
       composer = box;
       tabTries = 0;
+      unseenSince = 0;
       ui.fallback(false);
       const editor = $('textarea', box);
       editor.placeholder = 'Write a post…';
@@ -216,6 +263,10 @@
     // X can restyle the page around the box while it loads, which would move it.
     const want = parseFloat(getComputedStyle(composer).top);
     if (Math.abs(composer.getBoundingClientRect().top - want) > 2) flatten();
+    if (proven.has(composer) || dialog || document.hidden) unseenSince = 0;
+    else if (onScreen(composer) || readText().trim()) proven.add(composer);
+    else if (!unseenSince) unseenSince = Date.now();
+    else if (Date.now() - unseenSince > 2500) { unseen.add(composer); return; }
 
     let btn = $('#wo-save', composer);
     if (!btn) {
@@ -295,6 +346,7 @@
 
   async function newPost() {
     if (view !== 'home') return goHome();
+    if (!composer) return goTo('/compose/post');
     if (!(await keepText())) return;
     activeDraft = null;
     await setText('');
@@ -537,7 +589,7 @@
       <div class="scene"><img alt=""></div>
       <button class="music" aria-pressed="false" aria-label="Classical music" title="Play classical music"><svg viewBox="0 0 16 16"><path d="M6 12V3l7-1.5v9"/><circle cx="4.2" cy="12" r="1.8"/><circle cx="11.2" cy="10.5" r="1.8"/><path class="slash" d="M2 2l12 12"/></svg></button>
       <h1 class="title"></h1>
-      <div class="fallback" hidden>X’s post box didn’t load here. Its full-screen version may still work.<br><button class="solid">Open the post window</button></div>
+      <div class="fallback" hidden><span></span><div><button class="solid">Open the post window</button><button class="copy">Copy details</button></div></div>
       <button class="open" aria-label="Show sidebar" hidden><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/></svg></button>
       <nav class="side" aria-label="Writer">
         <div class="head">
@@ -667,7 +719,10 @@
     find.oninput = () => api.lists();
     q('.new').onclick = newPost;
     q('.back').onclick = () => location.assign('/home');
-    q('.fallback button').onclick = () => goTo('/compose/post');
+    q('.copy').onclick = async () => {
+      try { await navigator.clipboard.writeText(details()); api.note('Details copied.'); } catch { api.note("Couldn't copy. Click the page and try again."); }
+    };
+    q('.fallback .solid').onclick = () => goTo('/compose/post');
     q('.me').onclick = async () => { if (await keepText()) { activeDraft = null; api.lists(); goTo(s.handle ? `/${s.handle}` : '/home'); } };
     q('.dms').onclick = async () => { if (await keepText()) { activeDraft = null; api.lists(); goTo('/i/chat', '/messages'); } };
     for (const b of shadow.querySelectorAll('.sec')) b.onclick = () => {
@@ -687,7 +742,15 @@
       title(on) { if (title.hidden === on) title.hidden = !on; },
       viewer(on) { host.classList.toggle('viewer', on); },
       missing(id) { missing = id; api.lists(); },
-      fallback(on) { if (q('.fallback').hidden === on) show('.fallback', on); },
+      // false, 'loading' or 'failed'
+      fallback(state) {
+        if (state === (q('.fallback').hidden ? false : q('.fallback').dataset.state)) return;
+        show('.fallback', !!state);
+        if (!state) return;
+        q('.fallback').dataset.state = state;
+        q('.fallback span').textContent = state === 'loading' ? 'Getting X’s post box…' : 'X isn’t showing its post box here. You can still write in its post window.';
+        show('.fallback div', state === 'failed');
+      },
       backdrop() {
         const id = sceneNow();
         host.classList.toggle('custom', id === 'custom');

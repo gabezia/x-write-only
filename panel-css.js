@@ -14,7 +14,8 @@ const WO_PANEL_CSS = `
   text-align: center; font: 400 27px/1.25 "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif; text-wrap: balance; text-shadow: 0 1px 12px #000; transition: opacity .4s; }
 .title.fade { opacity: 0; }
 .fallback { position: fixed; z-index: 1; top: var(--wo-top); left: var(--wo-left); width: var(--wo-w); padding: 18px; border-radius: 14px; background: rgb(18 15 12 / .9); font-size: 14px; line-height: 1.5; }
-.fallback button { margin-top: 12px; }
+.fallback div { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.copy { padding: 9px 12px; color: #cfc5b4; font-size: 13px; }
 .side { position: fixed; z-index: 2; inset: 0 auto 0 0; width: 236px; display: flex; flex-direction: column; padding: 10px 8px; background: rgb(14 12 10 / .84); border-right: 1px solid rgb(236 228 214 / .08); font-size: 13px; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; border-radius: 8px; }
 button:hover { background: rgb(236 228 214 / .09); }
