@@ -27,6 +27,10 @@
   let tabTries = 0;
   let windowTried = false; // X's post window was opened because the box was missing
   let unseenSince = 0;
+  let retries = 0; // times X's error page was told to try again
+  let retriedAt = 0;
+  let followedFor = 0; // the retry that already moved to Following
+  let boxSince = 0;
   let lastError = '';
   let blockedAt = 0;
   let ui;
@@ -139,6 +143,7 @@
     missingSince = Date.now();
     tabTries = 0;
     windowTried = false;
+    retries = retriedAt = followedFor = 0;
     setClass('wo-home', v === 'home');
     setClass('wo-profile', v === 'profile' || v === 'status');
     setClass('wo-wait', v === 'wait');
@@ -193,6 +198,43 @@
     return !!top && box.contains(top);
   }
 
+  // When its timeline won't load, X swaps the whole home page, post box included, for "Something went wrong".
+  // Returns that page's "Try again" button, which comes after "Refresh".
+  function tryAgain() {
+    if ($('main [data-pinned-timeline]')) return null;
+    for (const n of document.querySelectorAll('main [role="alert"]')) {
+      const buttons = n.querySelectorAll('button');
+      if (buttons.length > 1) return buttons[buttons.length - 1];
+    }
+    return null;
+  }
+  const RETRY_WAITS = [0, 8000, 20000, 45000, 60000]; // spaced out, as X may be limiting requests
+
+  const followingTab = () => $('main [data-pinned-timeline="following"]');
+
+  // Following loads separately from For you, so it often works when For you doesn't.
+  function leaveForYou() {
+    const tab = retries > followedFor && followingTab();
+    if (!tab) return;
+    followedFor = retries;
+    if (tab.getAttribute('aria-selected') !== 'true') tab.click();
+  }
+
+  function openWindow() {
+    const link = navLink('/compose/post') || $('a[href="/compose/post"]');
+    if (link) return link.click();
+    history.pushState({}, '', '/compose/post');
+    window.dispatchEvent(new PopStateEvent('popstate', { state: {} })); // X's router listens for this
+  }
+
+  // X took the box away with text in it. The old box still holds the text.
+  function rescueText() {
+    const text = readText();
+    if (!text.trim() || watching || s.drafts.some((d) => d.text === text)) return;
+    keepText().then((ok) => { if (ok) { ui.lists(); ui.note('X reloaded its post box. Your text is in Drafts.'); } });
+    activeDraft = null;
+  }
+
   function boxMissing(dialog) {
     if (!$('main')) { // X itself is still loading
       if (Date.now() - missingSince < 12000) return ui.fallback(false);
@@ -200,14 +242,20 @@
     const gone = Date.now() - missingSince;
     // X leaves the box off its For you tab for some people, for example with an ad blocker on.
     // Following still has it, and the timeline is hidden either way.
-    const tab = $('main [data-pinned-timeline="following"]');
+    const tab = followingTab();
     if (tab && tabTries < 2 && gone > 1200 + tabTries * 2500 && tab.getAttribute('aria-selected') !== 'true') { tabTries++; tab.click(); }
+    const again = tryAgain();
+    const failed = !!again && retries > 0 && Date.now() - retriedAt > 1000; // trying again didn't help
     // Still nothing: use X's own post window, which doesn't depend on its home page.
-    if (!dialog && !windowTried && gone > 5000) {
+    if (!dialog && !windowTried && (failed || gone > 5000)) {
       windowTried = true;
-      navLink('/compose/post')?.click();
+      openWindow();
+    } else if (again && !dialog && retries < RETRY_WAITS.length && Date.now() - retriedAt > RETRY_WAITS[retries]) {
+      retries++;
+      retriedAt = Date.now();
+      again.click();
     }
-    ui.fallback(!dialog && gone > 1500 ? (windowTried || gone > 7000 ? 'failed' : 'loading') : false);
+    ui.fallback(!dialog && (failed || gone > 1500) ? (windowTried || gone > 7000 ? (again ? 'down' : 'failed') : 'loading') : false);
   }
 
   // What the extension can see, for a bug report. No post text and no names.
@@ -217,7 +265,7 @@
     const out = [
       `Writer ${chrome.runtime.getManifest().version}, X ${(root.dataset.appVersion || '?').slice(0, 8)}, ${innerWidth}x${innerHeight}`,
       `classes ${root.className}; main ${document.querySelectorAll('main').length}; textareas ${document.querySelectorAll('textarea').length}; dialogs ${document.querySelectorAll(DIALOG).length}`,
-      `tabs ${[...document.querySelectorAll('[data-pinned-timeline]')].map((n) => `${n.dataset.pinnedTimeline.split(':')[0]}=${n.getAttribute('aria-selected')}`)}; tries ${tabTries}; window ${windowTried}; link ${!!navLink('/compose/post')}`,
+      `tabs ${[...document.querySelectorAll('[data-pinned-timeline]')].map((n) => `${n.dataset.pinnedTimeline.split(':')[0]}=${n.getAttribute('aria-selected')}`)}; tries ${tabTries}; window ${windowTried}; link ${!!navLink('/compose/post')}; error page ${!!tryAgain()}; retries ${retries}`,
       `boxes ${boxes.length}; error ${lastError || 'none'}`,
     ];
     for (const n of boxes) {
@@ -228,8 +276,10 @@
   }
 
   function tagComposer(dialog) {
+    leaveForYou();
     if (!composer || !composer.isConnected || !$('textarea', composer) || !drawn(composer) || unseen.has(composer)) {
       if (composer && !unseen.has(composer)) missingSince = Date.now();
+      if (composer && !composer.isConnected) rescueText();
       composer = null;
       const box = [...document.querySelectorAll('[data-composer]')].find((n) => !n.closest(OVERLAY) && !unseen.has(n) && $('textarea', n) && postButton(n) && drawn(n));
       if (!box) return boxMissing(dialog);
@@ -238,6 +288,7 @@
       composer = box;
       tabTries = 0;
       unseenSince = 0;
+      boxSince = Date.now();
       ui.fallback(false);
       const editor = $('textarea', box);
       editor.placeholder = 'Write a post…';
@@ -247,6 +298,8 @@
       flatten();
       editor.focus({ preventScroll: true });
     }
+
+    if (retries && Date.now() - boxSince > 15000) retries = retriedAt = followedFor = 0; // it stayed
 
     // Your picture sits in a column beside the text.
     if (!$('[data-wo-avatar]', composer)) {
@@ -722,7 +775,7 @@
     q('.copy').onclick = async () => {
       try { await navigator.clipboard.writeText(details()); api.note('Details copied.'); } catch { api.note("Couldn't copy. Click the page and try again."); }
     };
-    q('.fallback .solid').onclick = () => goTo('/compose/post');
+    q('.fallback .solid').onclick = () => { if (location.pathname === '/compose/post') location.reload(); else goTo('/compose/post'); };
     q('.me').onclick = async () => { if (await keepText()) { activeDraft = null; api.lists(); goTo(s.handle ? `/${s.handle}` : '/home'); } };
     q('.dms').onclick = async () => { if (await keepText()) { activeDraft = null; api.lists(); goTo('/i/chat', '/messages'); } };
     for (const b of shadow.querySelectorAll('.sec')) b.onclick = () => {
@@ -742,14 +795,18 @@
       title(on) { if (title.hidden === on) title.hidden = !on; },
       viewer(on) { host.classList.toggle('viewer', on); },
       missing(id) { missing = id; api.lists(); },
-      // false, 'loading' or 'failed'
+      // false, 'loading', 'failed' or 'down' (X's home page has an error)
       fallback(state) {
         if (state === (q('.fallback').hidden ? false : q('.fallback').dataset.state)) return;
         show('.fallback', !!state);
         if (!state) return;
         q('.fallback').dataset.state = state;
-        q('.fallback span').textContent = state === 'loading' ? 'Getting X’s post box…' : 'X isn’t showing its post box here. You can still write in its post window.';
-        show('.fallback div', state === 'failed');
+        q('.fallback span').textContent = {
+          loading: 'Getting X’s post box…',
+          failed: 'X isn’t showing its post box here. You can still write in its post window.',
+          down: 'X’s home page isn’t loading right now. You can still write in its post window.',
+        }[state];
+        show('.fallback div', state !== 'loading');
       },
       backdrop() {
         const id = sceneNow();
